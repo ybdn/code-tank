@@ -6,14 +6,16 @@
 -- participation f4 de A sans dépôt ; K : d5 de C1 ; L : d6 de C1 (aucun audit).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(63);
+select plan(70);
 
 insert into auth.users (id, email)
 select ('99000000-0000-4000-8000-0000000000' || h)::uuid, h || '@example.org'
-from unnest(array['b1', 'b2', 'b3', 'c1', 'c2', 'c3', 'aa']) h;
+from unnest(array['b1', 'b2', 'b3', 'c1', 'c2', 'c3', 'aa', 'ee', 'ad']) h;
 insert into public.compte (id, github_id, pseudo, charte_acceptee_le, version_charte, majeur_declare_le, etat)
-select ('99000000-0000-4000-8000-0000000000' || h)::uuid, '99' || h, 'vote_' || h, now(), '2026-11-25', now(), 'actif'
-from unnest(array['b1', 'b2', 'b3', 'c1', 'c2', 'c3', 'aa']) h;
+select ('99000000-0000-4000-8000-0000000000' || h)::uuid, '99' || h, 'vote_' || h, now(), '2026-11-25', now(),
+  case h when 'ee' then 'en_attente' else 'actif' end
+from unnest(array['b1', 'b2', 'b3', 'c1', 'c2', 'c3', 'aa', 'ee', 'ad']) h;
+update public.compte set role = 'admin' where id = '99000000-0000-4000-8000-0000000000ad';
 insert into public.campagne (slug, boss_id, titre, theme, brief, langages, visibilite, role_boss, max_participants,
   ouverture_inscriptions, cloture_depot, date_resultats)
 select s, ('99000000-0000-4000-8000-0000000000' || b)::uuid, 'Titre ' || s, 'Thème', 'Brief', array['Go'], 'publique', r, 10,
@@ -140,6 +142,15 @@ select is_empty($$select * from public.depots_du_boss(current_setting('t.j')::uu
 select set_config('request.jwt.claims', '{"sub":"99000000-0000-4000-8000-0000000000aa","role":"authenticated"}', true);
 select throws_ok($$select public.voter(current_setting('t.j')::uuid, '99000000-0000-4000-8000-0000000000f1', 10, null)$$,
   'CT404', 'Campagne introuvable.', 'autre compte : 404');
+select set_config('request.jwt.claims', '{"sub":"99000000-0000-4000-8000-0000000000ee","role":"authenticated"}', true);
+select throws_ok($$select public.voter(current_setting('t.j')::uuid, '99000000-0000-4000-8000-0000000000f1', 10, null)$$,
+  'CT404', 'Campagne introuvable.', 'compte en attente : voter 404');
+select throws_ok($$select public.verrouiller_votes(current_setting('t.j')::uuid)$$, 'CT404', 'Campagne introuvable.', 'compte en attente : verrouillage 404');
+select set_config('request.jwt.claims', '{"sub":"99000000-0000-4000-8000-0000000000ad","role":"authenticated"}', true);
+select throws_ok($$select public.voter(current_setting('t.j')::uuid, '99000000-0000-4000-8000-0000000000f1', 10, null)$$,
+  'CT404', 'Campagne introuvable.', 'admin (pas Boss) : voter 404');
+select throws_ok($$select public.verrouiller_votes(current_setting('t.j')::uuid)$$, 'CT404', 'Campagne introuvable.', 'admin (pas Boss) : verrouillage 404');
+select is_empty($$select * from public.depots_du_boss(current_setting('t.j')::uuid)$$, 'admin (pas Boss) : aucune ligne');
 reset role;
 set local role anon;
 select throws_ok($$select public.voter(current_setting('t.j')::uuid, '99000000-0000-4000-8000-0000000000f1', 10, null)$$,
@@ -179,6 +190,13 @@ select throws_ok($$select public.voter(current_setting('t.j')::uuid, '99000000-0
   'P0001', 'Ton compte n''est pas actif.', 'compte suspendu : vote refusé');
 select throws_ok($$select public.verrouiller_votes(current_setting('t.j')::uuid)$$,
   'P0001', 'Ton compte n''est pas actif.', 'compte suspendu : verrouillage refusé');
+reset role;
+update public.compte set etat = 'en_attente' where id = '99000000-0000-4000-8000-0000000000b1';
+set local role authenticated;
+select throws_ok($$select public.voter(current_setting('t.j')::uuid, '99000000-0000-4000-8000-0000000000f1', 5, null)$$,
+  'P0001', 'Ton compte n''est pas actif.', 'Boss juge en attente : vote refusé');
+select throws_ok($$select public.verrouiller_votes(current_setting('t.j')::uuid)$$,
+  'P0001', 'Ton compte n''est pas actif.', 'Boss juge en attente : verrouillage refusé');
 reset role;
 update public.compte set etat = 'actif' where id = '99000000-0000-4000-8000-0000000000b1';
 

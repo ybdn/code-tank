@@ -151,7 +151,12 @@ const ANNONCES_JURY: Record<string, string> = {
 // Campagne passée à prete : pas d'erreur, l'écran « terminée » remplace le bouton ; l'annonce est lue et le focus revient au titre.
 // Relecture de la campagne après une actualisation : un échec garde l'écran affiché (refresh() remettrait data à vide et
 // afficherait l'erreur pleine page pour une simple coupure).
-const relire = () => $fetch<CampagneBoss>(`/api/boss/${encodeURIComponent(slug)}`).then((c) => { data.value = c }, () => {})
+// Une lecture partie avant un vote enregistré ne réaffiche pas l'ancienne note : votesEnregistres change, sa réponse est ignorée.
+let votesEnregistres = 0
+const relire = () => {
+  const avant = votesEnregistres
+  return $fetch<CampagneBoss>(`/api/boss/${encodeURIComponent(slug)}`).then((c) => { if (avant === votesEnregistres) data.value = c }, () => {})
+}
 function finAnnoncee() {
   if (data.value?.statut !== 'prete') return false
   alerte.value = ''
@@ -242,16 +247,19 @@ async function voter(d: DepotBoss) {
     return
   }
   const saisie = saisies.value[d.participation_id]!
+  const envoye = saisie.commentaire
   vote.value = d.participation_id
   annonceVote.value = ''
   alerte.value = ''
   try {
     const r = await $fetch<{ note: number; commentaire: string | null }>(`/api/boss/${encodeURIComponent(slug)}/votes/${d.participation_id}`, {
-      method: 'PUT', body: { note: saisie.note === '' ? null : Number(saisie.note), commentaire: saisie.commentaire },
+      method: 'PUT', body: { note: saisie.note === '' ? null : Number(saisie.note), commentaire: envoye },
     })
     // data de useFetch n'est pas profonde (Nuxt 4) : modifier d ne redessinerait rien, data.value est remplacée.
+    votesEnregistres++
     if (data.value) data.value = { ...data.value, depots: data.value.depots.map((x) => x.participation_id === d.participation_id ? { ...x, note_boss: r.note, commentaire_boss: r.commentaire } : x) }
-    saisie.commentaire = r.commentaire ?? ''
+    // Un commentaire retapé pendant l'envoi reste tel quel ; sinon, il prend la forme rangée (espaces de bord retirés).
+    if (saisie.commentaire === envoye) saisie.commentaire = r.commentaire ?? ''
     annonceVote.value = `Vote enregistré : ${d.pseudo ?? 'compte supprimé'}, ${r.note}/10.`
   } catch (e) {
     // 404 : la campagne a pu changer (étape, compte, dépôt) ; la page se relit pour ne plus proposer le formulaire.
