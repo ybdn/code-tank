@@ -27,7 +27,7 @@ update public.campagne set statut = 'prete' where slug in ('expi4', 'expi6');
 update public.campagne set statut = 'publiee', publiee_le = now() where slug = 'expi6';
 select set_config('t.e' || substr(slug, 5), id::text, true) from public.campagne where slug like 'expi%';
 -- e3 : la clé du Boss est rangée.
-select vault.create_secret('sk-ant-api03-FAUSSECLEEXPIRATION', 'cle_boss_' || current_setting('t.e3'));
+select vault.create_secret('valeur-factice-EXPIRATION', 'cle_boss_' || current_setting('t.e3'));
 update public.campagne set cle_fin = 'TION' where slug = 'expi3';
 -- Participations : c2 dans e2, e3 et e8 ; c4, c9 et a4 (retiré) dans e4. Dépôt de c2 dans e3 (archive filtrée comprise) et de c4 dans e4 ;
 -- réception de c2 dans e2 ; dépôt et réception de c2 et c4 dans e8.

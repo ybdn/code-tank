@@ -33,7 +33,7 @@ values ('supp-x', '99400000-0000-4000-8000-0000000000b6', 'Titre supp-x', 'Thèm
 update public.campagne set statut = 'ouverte' where slug = 'supp-x';
 update public.campagne set statut = 'deliberation' where slug = 'supp-x';
 select set_config('t.' || substr(slug, 6), id::text, true) from public.campagne where slug like 'supp-%';
-select vault.create_secret('sk-ant-api03-FAUSSECLESUPPRESSION', 'cle_boss_' || current_setting('t.x'));
+select vault.create_secret('valeur-factice-SUPPRESSION', 'cle_boss_' || current_setting('t.x'));
 update public.campagne set cle_fin = 'SION' where slug = 'supp-x';
 -- Participations : f1 x/u, f2 x/v, f3 x/p, f4 y/p, f5 x/q, f6 y/q, f7 x/a, f8 y/x.
 insert into public.participation (id, campagne_id, compte_id, connaissance_envoi_le)
