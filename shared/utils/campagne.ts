@@ -30,6 +30,15 @@ export type CampagneBoss = {
   fin_prevenue_le: string | null
   // Dépôts (story 5.1, depots_du_boss) : en délibération ou prête ; alertes et archive pour le Boss juge seul, nulles pour le joueur.
   depots: DepotBoss[]
+  // Classement (story 5.4) : en prête, pour le Boss joueur et le Boss juge verrouillé ; vide sinon.
+  classement: LigneClassement[]
+}
+// Une ligne de la vue classement : statut classe, echec (audit en échec), non_note ou disqualifie ; score et rang nuls hors classe.
+// manipulation : pour le Boss juge seul. Les décisions portent leur justification (publique).
+export type LigneClassement = {
+  participation_id: string; pseudo: string | null; statut: 'classe' | 'echec' | 'non_note' | 'disqualifie'
+  score_agents: number | null; score: number | null; rang: number | null; podium: boolean; a_departager: boolean; departage: boolean
+  manipulation: boolean | null; decisions: { type: 'departage' | 'disqualification'; justification: string }[]
 }
 // Alertes d'intégrité regroupées par type (depots_du_boss) : nombre de fichiers et cinq exemples au plus.
 export type AlerteIntegrite = { type: string; nb: number; exemples: { fichier: string; ligne?: number }[] }

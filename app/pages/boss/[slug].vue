@@ -312,6 +312,33 @@ async function regler(d: DepotBoss, r: Replique) {
   }
 }
 
+// Classement (story 5.4) : lu de la vue classement, que la base ouvre au Boss juge après le verrouillage. Le Boss juge départage une
+// égalité ou disqualifie une manipulation relevée, avec une justification publique. La base revérifie tout (enregistrer_decision).
+const classement = computed(() => [...(data.value?.classement ?? [])].sort((a, b) => (a.rang ?? 1e9) - (b.rang ?? 1e9) || (a.pseudo ?? '').localeCompare(b.pseudo ?? '')))
+const LIBELLE_STATUT: Record<string, string> = { echec: 'audit en échec', non_note: 'non noté', disqualifie: 'disqualifié' }
+const justifications = reactive<Record<string, string>>({})
+const annonceDecision = ref('')
+const decisionEnCours = ref('')
+async function decider(l: LigneClassement, type: 'departage' | 'disqualification') {
+  const cle = `${l.participation_id}-${type}`
+  if (decisionEnCours.value) return
+  decisionEnCours.value = cle
+  annonceDecision.value = ''
+  alerte.value = ''
+  try {
+    const envoyee = justifications[cle] ?? ''
+    await $fetch(`/api/boss/${encodeURIComponent(slug)}/decisions`, { method: 'POST', body: { participation: l.participation_id, type, justification: envoyee } })
+    justifications[cle] = ''
+    await relire()
+    annonceDecision.value = `${type === 'departage' ? 'Départage' : 'Disqualification'} de ${l.pseudo ?? 'compte supprimé'} enregistré.`
+  } catch (e) {
+    if ((e as { statusCode?: number }).statusCode === 404) await relire()
+    await echec(e)
+  } finally {
+    decisionEnCours.value = ''
+  }
+}
+
 // Lien d'invitation (story 2.4) : URL absolue à partir de l'origine de la requête, la même au rendu serveur et dans le navigateur.
 const origine = useRequestURL().origin
 const lien = computed(() => data.value?.jeton_invitation ? `${origine}/invitation/${data.value.jeton_invitation}` : '')
@@ -514,6 +541,39 @@ async function supprimer() {
             </li>
           </ul>
           <p role="status" aria-live="polite">{{ annonceReplique }}</p>
+        </template>
+        <template v-if="classement.length">
+          <h2>Classement</h2>
+          <p>Score final&nbsp;: {{ data.role_boss === 'juge' ? 'deux tiers du score des agents, un tiers ta note multipliée par 10' : 'le score des agents' }}. Ex æquo&nbsp;: rang partagé{{ data.role_boss === 'juge' ? ', sauf départage' : '' }}. Pas de podium sous trois dépôts classés.</p>
+          <ol class="classement">
+            <li v-for="l in classement" :key="l.participation_id">
+              <h3 :id="`classe-${l.participation_id}`">{{ l.rang ? `${l.rang}. ` : '' }}{{ l.pseudo ?? 'Compte supprimé' }}{{ l.podium ? ' (podium)' : '' }}</h3>
+              <p v-if="LIBELLE_STATUT[l.statut]"><strong>{{ LIBELLE_STATUT[l.statut] }}</strong></p>
+              <p v-if="l.score !== null">Score {{ l.score }}/100 (agents&nbsp;: {{ l.score_agents }}/100)</p>
+              <ul v-if="l.decisions.length">
+                <li v-for="x in l.decisions" :key="x.type"><strong>{{ x.type === 'departage' ? 'Départagé' : 'Disqualifié' }}</strong>&nbsp;: {{ x.justification }}</li>
+              </ul>
+              <template v-if="data.role_boss === 'juge' && actif && data.statut === 'prete'">
+                <form v-if="l.a_departager" class="form" @submit.prevent="decider(l, 'departage')">
+                  <div class="champ">
+                    <label :for="`departage-${l.participation_id}`">Départager (justification publique)</label>
+                    <textarea :id="`departage-${l.participation_id}`" v-model="justifications[`${l.participation_id}-departage`]" rows="3" required :aria-describedby="`classe-${l.participation_id} aide-decision`" />
+                  </div>
+                  <p class="btns"><button class="btn" type="submit" :aria-disabled="!!decisionEnCours" :aria-describedby="`classe-${l.participation_id}`">Passer devant</button></p>
+                </form>
+                <form v-if="l.manipulation && !l.decisions.some((x) => x.type === 'disqualification')" class="form" @submit.prevent="decider(l, 'disqualification')">
+                  <p><strong>Manipulation relevée</strong> dans ce dépôt.</p>
+                  <div class="champ">
+                    <label :for="`disqualification-${l.participation_id}`">Disqualifier (justification publique)</label>
+                    <textarea :id="`disqualification-${l.participation_id}`" v-model="justifications[`${l.participation_id}-disqualification`]" rows="3" required :aria-describedby="`classe-${l.participation_id} aide-decision`" />
+                  </div>
+                  <p class="btns"><button class="btn btn--danger" type="submit" :aria-disabled="!!decisionEnCours" :aria-describedby="`classe-${l.participation_id}`">Disqualifier</button></p>
+                </form>
+              </template>
+            </li>
+          </ol>
+          <p v-if="data.role_boss === 'juge' && actif" id="aide-decision" class="champ__aide">La justification sera publique, 1&nbsp;000 caractères au plus. Une décision ne se retire pas.</p>
+          <p role="status" aria-live="polite">{{ annonceDecision }}</p>
         </template>
         <template v-if="data.statut === 'prete'">
           <h2>La délibération est terminée</h2>

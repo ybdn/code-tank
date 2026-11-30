@@ -87,6 +87,32 @@ isOneToOne: false
                   Relationships: [
                     
                   ]
+                },"decision": {
+                  Row: {
+                    "campagne_id": string,"decide_le": string,"id": string,"justification": string,"participation_id": string,"type": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "campagne_id": string,"decide_le"?: string,"id"?: string,"justification": string,"participation_id": string,"type": string
+                  }
+                  Update: {
+                    "campagne_id"?: string,"decide_le"?: string,"id"?: string,"justification"?: string,"participation_id"?: string,"type"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "decision_campagne_id_fkey"
+      columns: ["campagne_id"]
+isOneToOne: false
+      referencedRelation: "campagne"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "decision_participation_id_fkey"
+      columns: ["participation_id"]
+isOneToOne: false
+      referencedRelation: "participation"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"depot": {
                   Row: {
                     "alerte_manipulation": boolean,"alertes_integrite": NonNullable<Json>,"chemin_filtre": string | null,"chemin_stockage": string,"demande": string | null,"depose_le": string,"droit_declare_le": string,"faits": Json | null,"fichiers_exclus": NonNullable<Json>,"id": string,"nb_fichiers": number,"nb_tokens_estime": number,"nb_tokens_exact": number | null,"note_outillage": number | null,"participation_id": string,"presentation": string,"sha256": string,"trop_gros": boolean,"effacer_archives": (string)[] | null
@@ -298,7 +324,15 @@ isOneToOne: true
                 }
           }
           Views: {
-            "campagne_calculee": {
+            "classement": {
+                  Row: {
+                    "a_departager": boolean | null,"campagne_id": string | null,"decisions": Json | null,"departage": boolean | null,"manipulation": boolean | null,"participation_id": string | null,"podium": boolean | null,"pseudo": string | null,"rang": number | null,"score": number | null,"score_agents": number | null,"statut": string | null
+                  }
+                  ComputedFields: never
+                  Relationships: [
+                    
+                  ]
+                },"campagne_calculee": {
                   Row: {
                     "boss_id": string,"boss_pseudo": string,"brief": string,"cloture_depot": string,"date_resultats": string,"id": string,"jeton_invitation": string | null,"langages": (string)[],"max_participants": number,"ouverture_inscriptions": string,"phase": string | null,"places_restantes": number | null,"role_boss": string,"slug": string,"statut": string,"theme": string,"titre": string,"visibilite": string
                   }
@@ -390,6 +424,9 @@ isOneToOne: false
                            },
 "est_boss":
 { Args: { "p_campagne": string }; Returns: boolean
+                           },
+"enregistrer_decision":
+{ Args: { "p_campagne": string,"p_justification": string,"p_participation": string,"p_type": string }; Returns: Json
                            },
 "estimer_pire_cas":
 { Args: { "p_campagne": string }; Returns: number

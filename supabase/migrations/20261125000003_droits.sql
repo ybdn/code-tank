@@ -216,3 +216,13 @@ revoke all on function public.depot_note(uuid), public.votes_verrouilles(uuid) f
 -- vivent dans la fonction. Seule audit.replique_masquee change, par elle seule.
 revoke all on function public.regler_replique(uuid, uuid, boolean) from public, anon, service_role;
 grant execute on function public.regler_replique(uuid, uuid, boolean) to authenticated;
+-- Classement et décisions (story 5.4) : decision sans politique ni droit client ni droit du rôle de service (écrite par
+-- enregistrer_decision seule, lue par la vue). classement : lecture pour authenticated, qui ne voit que sa campagne (Boss, prete,
+-- votes verrouillés du juge : filtre dans la vue, security_invoker = false) ; rien pour anon ni le rôle de service. enregistrer_decision :
+-- authenticated seul, gardes dans la fonction.
+alter table public.decision enable row level security;
+revoke all on public.decision from service_role;
+revoke all on public.classement from service_role;
+grant select on public.classement to authenticated;
+revoke all on function public.enregistrer_decision(uuid, uuid, text, text) from public, anon, service_role;
+grant execute on function public.enregistrer_decision(uuid, uuid, text, text) to authenticated;

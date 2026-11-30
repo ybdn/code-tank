@@ -223,3 +223,15 @@ create table public.vote_boss (
   vote_le timestamptz not null default now(),
   verrouille_le timestamptz
 );
+
+-- Décision du Boss juge (story 5.4, SPECS § 7, AD-9) : un départage ou une disqualification, avec sa justification publique, sur
+-- une participation. Une de chaque type au plus par participation, écrite par enregistrer_decision seule, lue par la vue classement.
+create table public.decision (
+  id uuid primary key default gen_random_uuid(),
+  campagne_id uuid not null references public.campagne on delete cascade,
+  participation_id uuid not null references public.participation on delete cascade,
+  type text not null check (type in ('departage', 'disqualification')),
+  justification text not null check (char_length(justification) between 1 and 1000),
+  decide_le timestamptz not null default now(),
+  constraint decision_unique unique (participation_id, type)
+);
