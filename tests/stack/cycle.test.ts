@@ -52,7 +52,7 @@ function smtp() {
   })
 }
 // Les e-mails reçus par une adresse, avec leur corps décodé (quoted-printable) pour y chercher des mots.
-const recus = (adresse: string) => courriels.filter((c) => c.destinataires.includes(adresse)).map((c) => c.message.replace(/=\n/g, '').replace(/=([0-9A-F]{2})/g, (_, h: string) => String.fromCharCode(parseInt(h, 16))))
+const recus = (adresse: string) => courriels.filter((c) => c.destinataires.includes(adresse)).map((c) => Buffer.from(c.message.replace(/=\n/g, '').replace(/=([0-9A-F]{2})/g, (_, h: string) => String.fromCharCode(parseInt(h, 16))), 'latin1').toString('utf8'))
 
 async function envoyer(methode: string, chemin: string, cookie: string, corps: unknown = {}) {
   const r = await fetch(serveur.url + chemin, {
