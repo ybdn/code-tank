@@ -141,6 +141,43 @@ async function changerPseudo() {
   if (erreurs.value.pseudo) document.querySelector<HTMLElement>('#pseudo-attente')?.focus()
 }
 
+// Suppression du compte (story 6.4) : un bouton ouvre la confirmation, qui exige une case cochée avant le bouton définitif.
+const suppression = reactive({ ouverte: false, confirme: false })
+const supprime = ref(false)
+const declencheurSuppression = useTemplateRef<HTMLElement>('declencheurSuppression')
+const titreSuppression = useTemplateRef<HTMLElement>('titreSuppression')
+
+async function ouvrirSuppression() {
+  suppression.ouverte = true
+  await nextTick()
+  titreSuppression.value?.focus()
+}
+
+async function annulerSuppression() {
+  suppression.ouverte = false
+  suppression.confirme = false
+  await nextTick()
+  declencheurSuppression.value?.focus()
+}
+
+async function supprimerCompte() {
+  // aria-disabled plutôt que disabled : le bouton garde le focus pendant l'envoi.
+  if (occupe.value || !suppression.confirme) return
+  occupe.value = true
+  alerte.value = ''
+  try {
+    await $fetch('/api/compte', { method: 'DELETE', body: { confirmation: true } })
+    // L'utilisateur n'existe plus côté Auth : seule la session locale est à retirer.
+    await supabase.auth.signOut({ scope: 'local' }).catch(() => {})
+    compte.value = null
+    supprime.value = true
+  } catch (e) {
+    alerte.value = (e as { data?: { message?: string } }).data?.message ?? 'Une erreur est survenue.'
+  } finally {
+    occupe.value = false
+  }
+}
+
 const champ = (n: 'pseudo' | 'charte' | 'majeur', aide?: string) => ({
   'aria-invalid': erreurs.value[n] ? ('true' as const) : undefined,
   'aria-describedby': [aide, erreurs.value[n] ? `err-${n}` : undefined].filter(Boolean).join(' ') || undefined,
@@ -152,6 +189,7 @@ const champ = (n: 'pseudo' | 'charte' | 'majeur', aide?: string) => ({
     <div class="wrap texte texte--etroit">
       <h1>Mon compte</h1>
       <p v-if="alerte" role="alert" class="avis avis--erreur">{{ alerte }}</p>
+      <div role="status" aria-live="polite"><p v-if="supprime" class="avis">Ton compte est supprimé.</p></div>
 
       <template v-if="!user">
         <p class="lead">
@@ -225,6 +263,31 @@ const champ = (n: 'pseudo' | 'charte' | 'majeur', aide?: string) => ({
         </p>
         <p class="btns deconnexion"><button class="btn" type="button" @click="deconnecter">Se déconnecter</button></p>
       </template>
+
+      <section v-if="user && pret && !chargement && compte" aria-labelledby="titre-suppression">
+        <h2 id="titre-suppression">Supprimer mon compte</h2>
+        <template v-if="!suppression.ouverte">
+          <p>Tu peux supprimer ton compte à tout moment, avec effet immédiat.</p>
+          <p class="btns"><button ref="declencheurSuppression" class="btn btn--danger" type="button" @click="ouvrirSuppression">Supprimer mon compte…</button></p>
+        </template>
+        <div v-else role="group" aria-labelledby="titre-confirmation">
+          <h3 id="titre-confirmation" ref="titreSuppression" tabindex="-1">Confirmer la suppression</h3>
+          <ul>
+            <li>Tes dépôts à des campagnes dont les résultats ne sont pas publiés sont effacés, avec leurs audits.</li>
+            <li>Dans une campagne publiée, ta ligne du classement reste sous «&nbsp;candidat supprimé&nbsp;», avec tes notes et ton score&nbsp;; ton pseudo, ton code, ta présentation et ton rapport sont effacés.</li>
+            <li>Si tu es Boss d'une campagne non publiée, elle expire&nbsp;: ta clé Anthropic est effacée et les participants sont prévenus.</li>
+            <li>La suppression est immédiate et ne s'annule pas.</li>
+          </ul>
+          <div class="champ champ--case">
+            <input id="confirmer-suppression" v-model="suppression.confirme" type="checkbox">
+            <label for="confirmer-suppression">Je veux supprimer définitivement mon compte.</label>
+          </div>
+          <p class="btns">
+            <button class="btn btn--danger" type="button" :aria-disabled="occupe || !suppression.confirme" @click="supprimerCompte">{{ occupe ? 'Suppression en cours…' : 'Supprimer définitivement mon compte' }}</button>
+            <button class="btn" type="button" @click="annulerSuppression">Annuler</button>
+          </p>
+        </div>
+      </section>
     </div>
   </section>
 </template>

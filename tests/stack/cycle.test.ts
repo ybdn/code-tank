@@ -1,7 +1,8 @@
 // Cycle de vie (stories 6.1 à 6.3) contre la pile locale et le serveur construit, avec un faux serveur SMTP local (aucun e-mail réel) :
 // le cron expire une campagne échue (clé effacée, archives effacées du vrai bucket, e-mail au Boss et au participant, une fois),
 // rappelle le Boss 3 jours avant l'échéance (une fois), archive une campagne publiée depuis plus de 30 jours (archives effacées,
-// classement toujours lisible). Le Boss d'une campagne expirée en crée une autre.
+// classement toujours lisible). Le Boss d'une campagne expirée en crée une autre. Suppression de compte (story 6.4) : DELETE /api/compte
+// selon les trois cas (campagne non publiée, publiée, Boss).
 import { createServer, type AddressInfo, type Server } from 'node:net'
 import { randomBytes, randomInt, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -13,6 +14,7 @@ let serveur: Awaited<ReturnType<typeof demarrer>>
 let fauxSmtp: Server
 const courriels: { destinataires: string[]; message: string }[] = []
 const ids: string[] = []
+const campagnes: string[] = []
 const ligne = (requete: string) => sql(requete).toString().split('\n')[2]!.trim()
 
 // Serveur SMTP minimal : il accepte tout et garde chaque message (sans TLS, comme nodemailer l'admet pour 127.0.0.1).
@@ -80,6 +82,7 @@ async function campagne(boss: Membre, candidat: Membre) {
   const slug = r.json.slug as string
   expect((await envoyer('POST', `/api/boss/${slug}/ouverture`, boss.cookie)).statut).toBe(200)
   const id = ligne(`select id from public.campagne where slug = '${slug}'`)
+  campagnes.push(id)
   const participation = ligne(`insert into public.participation (campagne_id, compte_id, connaissance_envoi_le) values ('${id}', '${candidat.u.id}', now()) returning id`)
   const chemin = `${id}/${participation}/${randomUUID()}.zip`
   const envoi = await fetch(`${API}/storage/v1/object/depots/${chemin}`, {
@@ -119,6 +122,8 @@ beforeAll(async () => {
 afterAll(async () => {
   serveur?.arreter()
   fauxSmtp?.close()
+  // Une campagne dont le Boss est supprimé n'a plus de boss_id : on la retire par son id.
+  if (campagnes.length) sql(`delete from public.campagne where id in (${campagnes.map((i) => `'${i}'`).join(', ')})`)
   if (ids.length) sql(`delete from public.campagne where boss_id in (${ids.map((i) => `'${i}'`).join(', ')})`)
   await nettoyer()
 })
@@ -179,5 +184,71 @@ describe('cron : archivage à 30 jours (story 6.3)', () => {
     expect(await present(archivee.chemin)).toBe(false)
     expect(await (await fetch(`${serveur.url}/api/campagnes/${archivee.slug}/classement`)).json()).toEqual(avant)
     expect((await cron()).archivees).toBe(0)
+  })
+})
+
+// Utilisateur Auth encore là ? (clé de service)
+const existe = async (id: string) => (await fetch(`${API}/auth/v1/admin/users/${id}`, {
+  headers: { apikey: statut.SERVICE_ROLE_KEY, authorization: `Bearer ${statut.SERVICE_ROLE_KEY}` },
+})).status === 200
+const publier = (id: string) => {
+  sql(`update public.campagne set statut = 'deliberation' where id = '${id}'`)
+  sql(`update public.campagne set statut = 'prete' where id = '${id}'`)
+  sql(`update public.campagne set statut = 'publiee', publiee_le = now() where id = '${id}'`)
+}
+
+describe('suppression de son compte (story 6.4)', () => {
+  it('refuse sans session, sans JSON ou sans confirmation, et ne supprime rien', async () => {
+    const m = await membre()
+    expect((await envoyer('DELETE', '/api/compte', '', { confirmation: true })).statut).toBe(401)
+    expect((await envoyer('DELETE', '/api/compte', m.cookie, {})).statut).toBe(400)
+    expect((await envoyer('DELETE', '/api/compte', m.cookie, { confirmation: 'oui' })).statut).toBe(400)
+    const sansJson = await fetch(serveur.url + '/api/compte', { method: 'DELETE', headers: { cookie: m.cookie, 'content-type': 'text/plain' }, body: 'x' })
+    expect(sansJson.status).toBe(415)
+    expect(await existe(m.u.id)).toBe(true)
+  })
+
+  it('campagne non publiée : participation, dépôt et archive disparaissent, l\'utilisateur Auth aussi, la session ne vaut plus', async () => {
+    const [boss, candidat] = [await membre(), await membre()]
+    const c = await campagne(boss, candidat)
+    expect(await present(c.chemin)).toBe(true)
+    expect((await envoyer('DELETE', '/api/compte', candidat.cookie, { confirmation: true })).statut).toBe(200)
+    expect(ligne(`select count(*) from public.participation where campagne_id = '${c.id}'`)).toBe('0')
+    expect(ligne(`select count(*) from public.depot d join public.participation p on p.id = d.participation_id where p.campagne_id = '${c.id}'`)).toBe('0')
+    expect(await present(c.chemin)).toBe(false)
+    expect(ligne(`select count(*) from public.compte where id = '${candidat.u.id}'`)).toBe('0')
+    expect(await existe(candidat.u.id)).toBe(false)
+    expect((await fetch(`${API}/auth/v1/user`, { headers: { apikey: statut.ANON_KEY, authorization: `Bearer ${candidat.jeton}` } })).ok).toBe(false)
+    expect((await envoyer('DELETE', '/api/compte', candidat.cookie, { confirmation: true })).statut).toBe(401)
+  })
+
+  it('campagne publiée : la ligne du classement reste sous « candidat supprimé », le code est effacé', async () => {
+    const [boss, candidat] = [await membre(), await membre()]
+    const c = await campagne(boss, candidat)
+    publier(c.id)
+    const avant = await (await fetch(`${serveur.url}/api/campagnes/${c.slug}/classement`)).json() as { pseudo: string; statut: string }[]
+    expect(avant).toHaveLength(1)
+    expect((await envoyer('DELETE', '/api/compte', candidat.cookie, { confirmation: true })).statut).toBe(200)
+    expect(await present(c.chemin)).toBe(false)
+    const apres = await (await fetch(`${serveur.url}/api/campagnes/${c.slug}/classement`)).json() as { pseudo: string; statut: string }[]
+    expect(apres).toEqual([{ ...avant[0], pseudo: 'candidat supprimé' }])
+    expect(ligne(`select count(*) from public.participation where campagne_id = '${c.id}' and compte_id is null`)).toBe('1')
+    expect(ligne(`select count(*) from public.depot d join public.participation p on p.id = d.participation_id where p.campagne_id = '${c.id}' and d.chemin_stockage is null and d.presentation is null`)).toBe('1')
+    expect(await existe(candidat.u.id)).toBe(false)
+  })
+
+  it('Boss d\'une campagne non publiée : elle expire, les archives partent, le participant est prévenu une fois', async () => {
+    const [boss, candidat] = [await membre(), await membre()]
+    const c = await campagne(boss, candidat)
+    expect((await envoyer('DELETE', '/api/compte', boss.cookie, { confirmation: true })).statut).toBe(200)
+    expect(ligne(`select statut || ':' || coalesce(boss_id::text, 'sans')  from public.campagne where id = '${c.id}'`)).toBe('expiree:sans')
+    expect(await present(c.chemin)).toBe(false)
+    expect(await existe(boss.u.id)).toBe(false)
+    await cron()
+    expect(recus(candidat.u.email)).toHaveLength(1)
+    expect(recus(candidat.u.email)[0]).toContain('a expiré')
+    await cron()
+    expect(recus(candidat.u.email)).toHaveLength(1)
+    expect((await fetch(`${serveur.url}/api/campagnes/${c.slug}`)).status).toBe(404)
   })
 })

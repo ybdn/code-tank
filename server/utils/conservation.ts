@@ -23,3 +23,17 @@ export async function effacerObjets(event: H3Event, chemins: string[]) {
     if (error) console.error('Effacement des archives : échec du stockage.')
   }
 }
+
+// Supprime un compte (story 6.4, FR5), pour la route de suppression et le cron des comptes inactifs : la base d'abord
+// (supprimer_compte, sous verrou des campagnes), les fichiers rendus ensuite, l'utilisateur Auth en dernier. Si Auth échoue,
+// la fonction est rejouable : le compte, déjà vidé, se supprime au retour de l'appelant ou au passage suivant du cron.
+// Lève l'erreur de la base ou d'Auth ; l'appelant journalise son code seul.
+export async function effacerCompte(event: H3Event, id: string) {
+  const service = serverSupabaseServiceRole(event)
+  const { data, error } = await service.rpc('supprimer_compte', { p_compte: id })
+  if (error) throw error
+  await effacerObjets(event, data ?? [])
+  const { error: erreurAuth } = await service.auth.admin.deleteUser(id)
+  // Déjà supprimé (un passage précédent a échoué après Auth) : rien à refaire.
+  if (erreurAuth && erreurAuth.code !== 'user_not_found') throw erreurAuth
+}

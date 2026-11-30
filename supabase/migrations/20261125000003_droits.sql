@@ -246,3 +246,8 @@ revoke all on function public.rappels_a_prevenir(), public.expirations_a_preveni
   public.expirer_echues(), public.archiver_campagne(uuid), public.archiver_echues() from public, anon, authenticated;
 grant execute on function public.rappels_a_prevenir(), public.expirations_a_prevenir(), public.expirer_campagne(uuid),
   public.expirer_echues(), public.archiver_campagne(uuid), public.archiver_echues() to service_role;
+
+-- Suppression de compte (story 6.4) : rôle de service seul, jamais authenticated (PostgREST l'exposerait : n'importe quel compte
+-- ferait supprimer celui d'un autre).
+revoke all on function public.supprimer_compte(uuid) from public, anon, authenticated;
+grant execute on function public.supprimer_compte(uuid) to service_role;

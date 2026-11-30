@@ -416,7 +416,7 @@ create view public.campagne_calculee with (security_invoker = false) as
 select c.id, c.slug, c.titre, c.theme, c.brief, c.langages, c.visibilite, c.role_boss, c.max_participants,
   c.ouverture_inscriptions, c.cloture_depot, c.date_resultats, c.statut,
   -- Calculé, jamais stocké (story 2.3) : la vue lit participation avec les droits de son propriétaire.
-  -- shortcut: une participation dont le compte est supprimé garde sa place ; la story 6.4 (suppression de compte, AD-11) la retire.
+  -- Une participation à une campagne non publiée disparaît avec son compte (supprimer_compte, story 6.4) : la place se libère.
   c.max_participants - (select count(*) from public.participation p where p.campagne_id = c.id and p.etat = 'inscrit')::integer
     as places_restantes,
   case
@@ -425,10 +425,10 @@ select c.id, c.slug, c.titre, c.theme, c.brief, c.langages, c.visibilite, c.role
     when now() < c.cloture_depot then 'inscriptions'
     else 'depots_clos'
   end as phase,
-  b.pseudo as boss_pseudo,
+  coalesce(b.pseudo, 'compte supprimé') as boss_pseudo,
   c.boss_id, c.jeton_invitation
 from public.campagne c
-join public.compte b on b.id = c.boss_id
+left join public.compte b on b.id = c.boss_id
 where c.bloquee_le is null and c.statut not in ('brouillon', 'expiree');
 
 -- Campagne vue du public : la visibilité se tient ici et nulle part ailleurs. Visible : publique, ou dont l'appelant est le
@@ -1421,7 +1421,7 @@ begin
     where c.id = p_campagne and c.statut = 'expiree' and c.expiration_prevenue_le is null
     returning jsonb_build_object('slug', c.slug, 'titre', c.titre, 'boss', (select u.email from auth.users u where u.id = c.boss_id),
       'candidats', (select coalesce(jsonb_agg(u.email), '[]') from public.participation p join auth.users u on u.id = p.compte_id
-        where p.campagne_id = c.id and p.etat = 'inscrit' and p.compte_id <> c.boss_id and u.email is not null)) into v;
+        where p.campagne_id = c.id and p.etat = 'inscrit' and p.compte_id is distinct from c.boss_id and u.email is not null)) into v;
   else
     raise exception 'Envoi inconnu.';
   end if;
@@ -1700,7 +1700,8 @@ $$;
 -- shortcut: la vue calcule toutes les campagnes lisibles avant qu'une route filtre : à restreindre par campagne_id si elles se multiplient.
 create view public.classement with (security_invoker = false) as
 with base as (
-  select c.id as campagne_id, c.slug, c.role_boss, c.statut as statut_campagne, p.id as participation_id, co.pseudo, v.note as note_boss, d.id as depot_id, d.note_outillage,
+  select c.id as campagne_id, c.slug, c.role_boss, c.statut as statut_campagne, p.id as participation_id,
+    coalesce(co.pseudo, 'candidat supprimé') as pseudo, v.note as note_boss, d.id as depot_id, d.note_outillage,
     case when exists (select 1 from public.audit a where a.depot_id = d.id and a.statut = 'echec') then 'echec'
       when not d.trop_gros and (c.role_boss = 'joueur' or v.note is not null) and not exists (select 1 from (select distinct jure from public.critere) j
         where not exists (select 1 from public.audit a where a.depot_id = d.id and a.jure = j.jure and a.statut = 'termine')) then 'classe'
@@ -2057,5 +2058,62 @@ begin
     end;
   end loop;
   return jsonb_build_object('archivees', v_n, 'echecs', v_e, 'chemins', to_jsonb(v_tous));
+end
+$$;
+
+
+-- Suppression de compte (epic 6, story 6.4, FR5, AD-11) --------------------------------
+
+-- Supprime ce qui dépend d'un compte (story 6.4, § 9 et § 13) et rend les chemins du bucket à effacer ; le site supprime ensuite
+-- l'utilisateur Auth (la ligne compte part avec lui, en cascade), ce qui en fait une fonction rejouable : un compte déjà vidé rend '{}'.
+-- Rôle de service seul. Toutes les campagnes concernées sont verrouillées (for update) dans l'ordre de leur id, comme toute écriture
+-- sur elles : deux suppressions croisées ne s'interbloquent pas, et un audit, une clôture ou une publication en cours attendent.
+-- - Boss d'une campagne non publiée : expirer_campagne (les e-mails de la story 6.1 partent par le cron, le Boss n'a plus d'adresse).
+--   Toute campagne du Boss perd boss_id (publiée, archivée ou expirée : elle reste lisible, « compte supprimé »).
+-- - Participation à une campagne publiée ou archivée avec un dépôt : la ligne reste, compte_id nul, avec ses notes par critère, son
+--   score, son rang et ses décisions publiques ; dépôt, audits, vote, réception sont vidés de tout ce qui identifie ou décrit le code
+--   (la vue classement l'affiche « candidat supprimé »).
+-- - Toute autre participation (campagne non publiée, ou sans dépôt) : supprimée avec dépôt, audits, vote, réception.
+-- Un audit en vol disparu est ignoré par prive : enregistrer_audit répond CT404 (ou CT409 si la campagne a expiré), refus sans effet.
+-- shortcut: engagement et telechargement gardent leur ligne sans compte (trace d'AD-9, purgée à un an par la story 6.6) ;
+-- à effacer si la CNIL ou un avis juridique l'exige.
+create function public.supprimer_compte(p_compte uuid)
+returns text[]
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_id uuid;
+  v_chemins text[];
+  v_gardees uuid[];
+begin
+  perform 1 from public.campagne c where c.boss_id = p_compte
+    or exists (select 1 from public.participation p where p.campagne_id = c.id and p.compte_id = p_compte)
+    order by c.id for update;
+  -- Avant toute suppression : les chemins des zips et archives de ses dépôts, et de ses réceptions.
+  v_chemins := array(
+    select c from public.participation p join public.depot d on d.participation_id = p.id
+      cross join lateral unnest(public.effacer_archives(d)) c where p.compte_id = p_compte
+    union
+    select r.chemin_stockage from public.reception r join public.participation p on p.id = r.participation_id where p.compte_id = p_compte);
+  for v_id in select id from public.campagne where boss_id = p_compte order by id loop
+    v_chemins := v_chemins || coalesce(public.expirer_campagne(v_id), '{}');
+  end loop;
+  update public.campagne set boss_id = null where boss_id = p_compte;
+
+  v_gardees := array(
+    select p.id from public.participation p join public.campagne c on c.id = p.campagne_id
+    where p.compte_id = p_compte and c.statut in ('publiee', 'archivee') and exists (select 1 from public.depot d where d.participation_id = p.id));
+  update public.audit a set
+    resultat = case when a.resultat is null then null else jsonb_build_object('criteres',
+      (select coalesce(jsonb_agg(jsonb_build_object('cle', e -> 'cle', 'note', e -> 'note')), '[]') from jsonb_array_elements(a.resultat -> 'criteres') e)) end
+  from public.depot d where d.id = a.depot_id and d.participation_id = any(v_gardees);
+  update public.depot set chemin_stockage = null, chemin_filtre = null, sha256 = null, nb_fichiers = 0, fichiers_exclus = '[]', faits = null,
+    alerte_manipulation = false, alertes_integrite = '[]', presentation = null, demande = null, droit_declare_le = null
+  where participation_id = any(v_gardees);
+  update public.vote_boss set commentaire = null where participation_id = any(v_gardees);
+  delete from public.reception where participation_id = any(v_gardees);
+  update public.participation set compte_id = null where id = any(v_gardees);
+  delete from public.participation where compte_id = p_compte;
+  return v_chemins;
 end
 $$;

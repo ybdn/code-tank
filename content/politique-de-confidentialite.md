@@ -95,7 +95,7 @@ Nous te demandons de ne déposer aucun secret et aucun code confidentiel.
 | Chez Anthropic | 30 jours&nbsp;; jusqu'à 2 ans si le contenu est signalé (voir § 4) |
 | Adresse IP du visiteur (limite de débit)&nbsp;: jamais conservée en clair, seulement une empreinte calculée avec une clé secrète, dans la base Supabase | 24 heures |
 
-Tu peux supprimer ton compte à tout moment, par un bouton dans ton compte, avec confirmation, à effet immédiat. Si la campagne n'a pas encore été délibérée, ton dépôt est retiré. Après la publication des résultats, le classement garde la ligne sous «&nbsp;candidat supprimé&nbsp;». Tu peux retirer ton dépôt et te désinscrire d'une campagne tant que la délibération n'a pas commencé.
+Tu peux supprimer ton compte à tout moment, par un bouton dans ton compte, avec confirmation, à effet immédiat. Si les résultats de la campagne ne sont pas encore publiés, ton dépôt est retiré avec ses audits. Après la publication des résultats, le classement garde la ligne sous «&nbsp;candidat supprimé&nbsp;». Tu peux retirer ton dépôt et te désinscrire d'une campagne tant que la délibération n'a pas commencé.
 
 La fiche d'une campagne terminée (titre, thème, critères et poids, dates, classement) ne contient pas de donnée personnelle par elle-même&nbsp;: elle est gardée sans limite. Les données personnelles qui s'y rattachent (pseudo, rapport, présentation, demande au jury, empreinte, case de contact, déclarations de charte, de majorité et de dépôt, outils d'IA déclarés et traces relevées) suivent le compte&nbsp;: elles sont gardées tant que le compte existe, et la ligne du classement passe sous «&nbsp;candidat supprimé&nbsp;» quand le compte est supprimé, avec ses scores et ses notes, sans plus rien qui permette de t'identifier.
 

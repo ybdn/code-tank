@@ -184,8 +184,18 @@ pnpm build
   3 jours (`rappel_prevenu_le`, campagne `ouverte`, `deliberation` ou `prete` non bloquée) avec ce qui reste à faire : lancer la
   délibération, la suivre, voter et verrouiller (Boss juge, `prete`) ou publier. Un échec d'une tâche est journalisé par code et ne
   fait pas échouer les autres. `expirer_campagne(campagne)` (rôle de service) expire une campagne sans regarder l'échéance et rend
-  ses chemins : la suppression du compte d'un Boss (story 6.4) l'appellera. Une campagne expirée n'est plus active : son Boss en
+  ses chemins : la suppression du compte d'un Boss (story 6.4) l'appelle. Une campagne expirée n'est plus active : son Boss en
   crée une autre.
+- Suppression de compte (story 6.4) : `DELETE /api/compte` (session vérifiée, JSON, corps `{ "confirmation": true }` sinon **400**) appelle
+  `effacerCompte` (`server/utils/conservation.ts`) : `supprimer_compte(compte)` (rôle de service, `for update` sur chaque campagne
+  concernée dans l'ordre des id), effacement des chemins rendus, puis `auth.admin.deleteUser` ; la ligne `compte` part avec l'utilisateur
+  Auth (cascade). Rejouable : un compte déjà vidé rend `{}`. Une participation à une campagne non publiée, ou sans dépôt, disparaît avec
+  son dépôt, ses audits, son vote et sa réception ; une participation avec dépôt à une campagne `publiee` ou `archivee` reste, `compte_id`
+  nul, avec notes par critère, score, rang et décisions publiques (la vue `classement` la dit « candidat supprimé »), tout le reste vidé
+  (colonnes de `depot` nullables, justifications, preuves et répliques des audits, commentaire du Boss) ; le Boss d'une campagne non
+  publiée la fait expirer (`expirer_campagne`, participants prévenus par le cron), et toute campagne du Boss perd son `boss_id`
+  (« compte supprimé »). `engagement` et `telechargement` gardent leur trace, `compte_id` nul. Un audit disparu est refusé par
+  `enregistrer_audit` (CT404, ou CT409 si la campagne a expiré) : prive l'ignore. Page « Mon compte » : bouton, confirmation par case à cocher.
 - `server/utils/courriel.ts` : `envoyerCourriel`, envoi d'un e-mail texte signé depuis `code-tank@ybdn.io` ; `courrielFin`, objet et texte de l'e-mail « délibération terminée » ; `courrielExpiration` et `courrielRappel` (epic 6).
 - `server/utils/secret.ts` : `SECRET_MIN`, longueur minimale des secrets (32 caractères).
 - `server/utils/session.ts`, `server/utils/publique.ts` : session vérifiée par Auth, lecture anonyme de PostgREST à délai court.
@@ -243,7 +253,7 @@ Trois migrations datées du même jour (AD-13) :
   de débit), `verrou` (bail global du jury), `critere` (critères et poids du jury, seule source), `reglage` (ligne unique,
   `mode_acces`), `compte` (né de GitHub, pseudo unique sans tenir compte de la casse, figé une fois le compte actif) et
   `participation` (une ligne par compte et par campagne, `inscrit` ou `retire`, prise de connaissance datée ; `compte_id`
-  nul si le compte est supprimé) et `campagne` (statut = actes d'AD-2, bornes de dates et 10 places par contraintes, une campagne active par Boss par index
+  nul si le compte est supprimé ; `boss_id` de `campagne` aussi) et `campagne` (statut = actes d'AD-2, bornes de dates et 10 places par contraintes, une campagne active par Boss par index
   unique partiel, `bloquee_le` et `motif_blocage` posés par la seule modération) ; bucket privé `depots` (20 Mo, zip
   seulement, aucune politique de stockage), `reception` (une par participation, `en_attente` ou `refusee` avec ses motifs,
   `tentatives`) et `depot` (un seul actif par participation, colonnes du contrôle et des tokens, AD-6).
