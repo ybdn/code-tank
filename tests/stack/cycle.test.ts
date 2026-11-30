@@ -2,7 +2,8 @@
 // le cron expire une campagne échue (clé effacée, archives effacées du vrai bucket, e-mail au Boss et au participant, une fois),
 // rappelle le Boss 3 jours avant l'échéance (une fois), archive une campagne publiée depuis plus de 30 jours (archives effacées,
 // classement toujours lisible). Le Boss d'une campagne expirée en crée une autre. Suppression de compte (story 6.4) : DELETE /api/compte
-// selon les trois cas (campagne non publiée, publiée, Boss).
+// selon les trois cas (campagne non publiée, publiée, Boss) ; comptes inactifs (story 6.5) : prévenus une fois, supprimés 30 jours après,
+// épargnés s'ils se reconnectent.
 import { createServer, type AddressInfo, type Server } from 'node:net'
 import { randomBytes, randomInt, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -250,5 +251,32 @@ describe('suppression de son compte (story 6.4)', () => {
     await cron()
     expect(recus(candidat.u.email)).toHaveLength(1)
     expect((await fetch(`${serveur.url}/api/campagnes/${c.slug}`)).status).toBe(404)
+  })
+})
+
+describe('comptes inactifs (story 6.5)', () => {
+  it('prévenu une fois après 24 mois, supprimé 30 jours après sans connexion ; un compte reconnecté est épargné', async () => {
+    const [boss, dormant, revenant] = [await membre(), await membre(), await membre()]
+    const c = await campagne(boss, dormant)
+    sql(`update auth.users set last_sign_in_at = now() - interval '25 months' where id in ('${dormant.u.id}', '${revenant.u.id}')`)
+    expect((await cron()).comptes_prevenus).toBeGreaterThanOrEqual(2)
+    for (const m of [dormant, revenant]) {
+      expect(recus(m.u.email)).toHaveLength(1)
+      expect(recus(m.u.email)[0]).toContain('dans les 30 jours')
+      expect(ligne(`select prevenu_inactivite_le is not null from public.compte where id = '${m.u.id}'`)).toBe('t')
+    }
+    await cron()
+    expect(recus(dormant.u.email)).toHaveLength(1)
+    expect(await existe(dormant.u.id)).toBe(true)
+    // Les 30 jours passent ; le revenant s'est reconnecté après la marque.
+    sql(`update public.compte set prevenu_inactivite_le = now() - interval '31 days' where id in ('${dormant.u.id}', '${revenant.u.id}')`)
+    sql(`update auth.users set last_sign_in_at = now() - interval '1 day' where id = '${revenant.u.id}'`)
+    expect(await present(c.chemin)).toBe(true)
+    expect((await cron()).comptes_supprimes).toBeGreaterThanOrEqual(1)
+    expect(await existe(dormant.u.id)).toBe(false)
+    expect(ligne(`select count(*) from public.participation where campagne_id = '${c.id}'`)).toBe('0')
+    expect(await present(c.chemin)).toBe(false)
+    expect(await existe(revenant.u.id)).toBe(true)
+    expect(ligne(`select prevenu_inactivite_le is null from public.compte where id = '${revenant.u.id}'`)).toBe('t')
   })
 })

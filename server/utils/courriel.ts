@@ -85,3 +85,12 @@ export function courrielRappel(siteUrl: string, slug: string, titre: string, eta
     texte: `Ta campagne « ${t} » expire le ${jour} si ses résultats ne sont pas publiés : les archives déposées seront alors effacées et rien ne sera publié. ${RESTE_A_FAIRE[etape]}\n${siteUrl.replace(/\/+$/, '')}/boss/${slug}`,
   }
 }
+
+// E-mail « suppression dans 30 jours sans connexion » (story 6.5, AD-12, SPECS § 11) : objet et texte. Un seul lien, vers « Mon compte » :
+// s'y connecter suffit à garder le compte. Aucun paramètre de pistage.
+export function courrielInactivite(siteUrl: string) {
+  return {
+    sujet: 'Code Tank — ton compte sera supprimé dans 30 jours',
+    texte: `Tu ne t'es pas connecté à Code Tank depuis plus de 24 mois. Sans connexion de ta part dans les 30 jours, ton compte sera supprimé : tes dépôts non publiés sont effacés et, sur une campagne publiée, ta ligne du classement reste sous « candidat supprimé », avec tes notes. Pour garder ton compte, il suffit de te connecter avec GitHub :\n${siteUrl.replace(/\/+$/, '')}/compte`,
+  }
+}

@@ -51,3 +51,22 @@ export async function prevenirExpiration(event: H3Event, campagneId: string): Pr
   ])
   return envois.filter(Boolean).length
 }
+
+// « Suppression dans 30 jours sans connexion » (story 6.5) : reserver_inactivite pose la marque du compte et rend son adresse,
+// que seul l'appelant qui l'obtient écrit. Vrai si l'e-mail est parti.
+export async function prevenirInactivite(event: H3Event, compteId: string): Promise<boolean> {
+  const config = useRuntimeConfig(event)
+  const erreurConfig = erreurConfigCourriel(config)
+  if (erreurConfig) {
+    console.error('E-mail d\'inactivité : rien n\'est réservé,', erreurConfig)
+    return false
+  }
+  const { data, error } = await serverSupabaseServiceRole(event).rpc('reserver_inactivite', { p_compte: compteId })
+  if (error) {
+    console.error('E-mail d\'inactivité : réservation en échec,', error.code)
+    return false
+  }
+  if (!data) return false
+  const { sujet, texte } = courrielInactivite(config.siteUrl)
+  return envoyer(config, 'inactivité', data, sujet, texte)
+}

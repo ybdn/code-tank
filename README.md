@@ -170,9 +170,9 @@ pnpm build
 - `server/utils/jury.ts` : `appelerJury`, réveil du jury (dépôt privé) par `POST <NUXT_JURY_URL>`, jamais bloquant.
 - `server/utils/conservation.ts` : `verifierCron`, contrôle de `CRON_SECRET` en temps constant (**404** sinon).
   `GET /api/cron/conservation`, appelée chaque jour par le planificateur de Vercel (`vercel.json`) : les tâches de
-  conservation arrivent avec l'epic 6 (expiration, rappel et archivage ci-dessous ; la suppression des comptes inactifs et la purge des journaux restent à venir) ; elle réveille le jury (`appelerJury`, sans attendre ni échouer avec lui, filet d'AD-7), puis appelle
+  conservation arrivent avec l'epic 6 (expiration, rappel et archivage ci-dessous ; la suppression des comptes inactifs ci-dessous ; la purge des journaux reste à venir) ; elle réveille le jury (`appelerJury`, sans attendre ni échouer avec lui, filet d'AD-7), puis appelle
   `cloturer_cles_expirees` (story 4.6) : toute clé du Boss de plus de 48 h, ou dont la campagne n'est plus en `deliberation`, est
-  clôturée de force (sans effet sous 48 h, revérifié sous le verrou), une campagne en erreur ne bloquant pas les suivantes ; enfin, il prévient le Boss de chaque campagne `prete` pas encore prévenue (`fins_a_prevenir`, `prevenirFin`). Réponse `{ cles_cloturees, echecs, fins_prevenues, resultats_prevenus, expirees, archivees, expirations_prevenues, rappels_prevenus }` (story 5.5 : `resultats_a_prevenir`, `prevenirResultats` ; epic 6 : compteurs seuls, jamais une donnée personnelle). Le cron étant quotidien, une clé vit au plus 48 h + 24 h.
+  clôturée de force (sans effet sous 48 h, revérifié sous le verrou), une campagne en erreur ne bloquant pas les suivantes ; enfin, il prévient le Boss de chaque campagne `prete` pas encore prévenue (`fins_a_prevenir`, `prevenirFin`). Réponse `{ cles_cloturees, echecs, fins_prevenues, resultats_prevenus, expirees, archivees, expirations_prevenues, rappels_prevenus, comptes_prevenus, comptes_supprimes }` (story 5.5 : `resultats_a_prevenir`, `prevenirResultats` ; epic 6 : compteurs seuls, jamais une donnée personnelle). Le cron étant quotidien, une clé vit au plus 48 h + 24 h.
 - Cycle de vie (epic 6) : le cron, une fois par jour, appelle `expirer_echues()` (story 6.1 : toute campagne non publiée dont
   `date_resultats` est passée, bloquée comprise, passe `expiree`, sa clé du Boss est effacée de Vault, ses audits en vol
   abandonnés, rien n'est publié) et `archiver_echues()` (story 6.3 : toute campagne `publiee` depuis plus de 30 jours passe
@@ -196,7 +196,12 @@ pnpm build
   publiée la fait expirer (`expirer_campagne`, participants prévenus par le cron), et toute campagne du Boss perd son `boss_id`
   (« compte supprimé »). `engagement` et `telechargement` gardent leur trace, `compte_id` nul. Un audit disparu est refusé par
   `enregistrer_audit` (CT404, ou CT409 si la campagne a expiré) : prive l'ignore. Page « Mon compte » : bouton, confirmation par case à cocher.
-- `server/utils/courriel.ts` : `envoyerCourriel`, envoi d'un e-mail texte signé depuis `code-tank@ybdn.io` ; `courrielFin`, objet et texte de l'e-mail « délibération terminée » ; `courrielExpiration` et `courrielRappel` (epic 6).
+- Comptes inactifs (story 6.5) : le cron remet à nul `compte.prevenu_inactivite_le` des comptes reconnectés après la marque
+  (`reinitialiser_inactivite`), prévient ceux dont `auth.users.last_sign_in_at` (à défaut `created_at`) date de plus de 24 mois, `en_attente`
+  compris (`inactifs_a_prevenir`, `reserver_inactivite` pose la marque avant l'envoi, `prevenirInactivite`, `courrielInactivite`), puis
+  supprime par `effacerCompte` ceux prévenus depuis plus de 30 jours sans connexion depuis (`inactifs_a_supprimer`). Lots de 50 au plus
+  par étape et par passage ; un échec est journalisé par code et n'arrête pas les autres.
+- `server/utils/courriel.ts` : `envoyerCourriel`, envoi d'un e-mail texte signé depuis `code-tank@ybdn.io` ; `courrielFin`, objet et texte de l'e-mail « délibération terminée » ; `courrielExpiration`, `courrielRappel` et `courrielInactivite` (epic 6).
 - `server/utils/secret.ts` : `SECRET_MIN`, longueur minimale des secrets (32 caractères).
 - `server/utils/session.ts`, `server/utils/publique.ts` : session vérifiée par Auth, lecture anonyme de PostgREST à délai court.
 

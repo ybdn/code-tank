@@ -2062,7 +2062,7 @@ end
 $$;
 
 
--- Suppression de compte (epic 6, story 6.4, FR5, AD-11) --------------------------------
+-- Suppression de compte et comptes inactifs (epic 6, stories 6.4 et 6.5, FR5, FR34, AD-11, AD-12) --------------------------------
 
 -- Supprime ce qui dépend d'un compte (story 6.4, § 9 et § 13) et rend les chemins du bucket à effacer ; le site supprime ensuite
 -- l'utilisateur Auth (la ligne compte part avec lui, en cascade), ce qui en fait une fonction rejouable : un compte déjà vidé rend '{}'.
@@ -2116,4 +2116,54 @@ begin
   delete from public.participation where compte_id = p_compte;
   return v_chemins;
 end
+$$;
+
+-- Comptes inactifs (story 6.5, FR34, AD-12) : la dernière connexion est auth.users.last_sign_in_at (créé_le à défaut).
+-- shortcut: Auth ne met last_sign_in_at à jour qu'à une connexion, pas au renouvellement d'une session ; une personne qui reste
+-- connectée plus de 24 mois sans reconnexion est prévenue puis supprimée : à revoir si les sessions longues se répandent.
+-- Réservation de l'e-mail « suppression dans 30 jours » : pose la marque (une fois) d'un compte sans connexion depuis plus de 24 mois et
+-- rend son adresse, à qui le site écrit ensuite ; null s'il n'y a rien à envoyer (déjà prévenu, reconnecté, ou sans adresse : la marque
+-- est posée quand même, comme reserver_envoi).
+create function public.reserver_inactivite(p_compte uuid)
+returns text
+language sql security definer set search_path = ''
+as $$
+  with m as (
+    update public.compte c set prevenu_inactivite_le = now() from auth.users u
+    where c.id = p_compte and u.id = c.id and c.prevenu_inactivite_le is null
+      and coalesce(u.last_sign_in_at, u.created_at) < now() - interval '24 months'
+    returning u.email)
+  select email from m
+$$;
+
+-- Cron : les comptes à prévenir (ids seulement, mêmes conditions que reserver_inactivite), 50 au plus par passage, les plus anciens d'abord.
+create function public.inactifs_a_prevenir()
+returns setof uuid
+language sql stable security definer set search_path = ''
+as $$
+  select c.id from public.compte c join auth.users u on u.id = c.id
+  where c.prevenu_inactivite_le is null and coalesce(u.last_sign_in_at, u.created_at) < now() - interval '24 months'
+  order by coalesce(u.last_sign_in_at, u.created_at) limit 50
+$$;
+
+-- Cron : les comptes prévenus depuis plus de 30 jours sans connexion depuis la marque (ids seulement ; le site appelle supprimer_compte
+-- puis supprime l'utilisateur Auth), 50 au plus par passage. Complément exact de reinitialiser_inactivite.
+create function public.inactifs_a_supprimer()
+returns setof uuid
+language sql stable security definer set search_path = ''
+as $$
+  select c.id from public.compte c join auth.users u on u.id = c.id
+  where c.prevenu_inactivite_le < now() - interval '30 days' and coalesce(u.last_sign_in_at, c.prevenu_inactivite_le) <= c.prevenu_inactivite_le
+  order by c.prevenu_inactivite_le limit 50
+$$;
+
+-- Cron : remet la marque à null des comptes qui se sont reconnectés après elle ; rend leur nombre.
+create function public.reinitialiser_inactivite()
+returns integer
+language sql security definer set search_path = ''
+as $$
+  with m as (
+    update public.compte c set prevenu_inactivite_le = null from auth.users u
+    where u.id = c.id and u.last_sign_in_at > c.prevenu_inactivite_le returning 1)
+  select count(*)::integer from m
 $$;

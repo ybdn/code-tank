@@ -47,14 +47,14 @@ isOneToOne: false
                   ]
                 },"compte": {
                   Row: {
-                    "charte_acceptee_le": string,"cree_le": string,"etat": string,"etat_le": string,"github_id": string,"id": string,"majeur_declare_le": string,"pseudo": string,"role": string,"version_charte": string
+                    "charte_acceptee_le": string,"cree_le": string,"etat": string,"etat_le": string,"github_id": string,"id": string,"majeur_declare_le": string,"prevenu_inactivite_le": string | null,"pseudo": string,"role": string,"version_charte": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "charte_acceptee_le": string,"cree_le"?: string,"etat": string,"etat_le"?: string,"github_id": string,"id": string,"majeur_declare_le": string,"pseudo": string,"role"?: string,"version_charte": string
+                    "charte_acceptee_le": string,"cree_le"?: string,"etat": string,"etat_le"?: string,"github_id": string,"id": string,"majeur_declare_le": string,"prevenu_inactivite_le"?: string | null,"pseudo": string,"role"?: string,"version_charte": string
                   }
                   Update: {
-                    "charte_acceptee_le"?: string,"cree_le"?: string,"etat"?: string,"etat_le"?: string,"github_id"?: string,"id"?: string,"majeur_declare_le"?: string,"pseudo"?: string,"role"?: string,"version_charte"?: string
+                    "charte_acceptee_le"?: string,"cree_le"?: string,"etat"?: string,"etat_le"?: string,"github_id"?: string,"id"?: string,"majeur_declare_le"?: string,"prevenu_inactivite_le"?: string | null,"pseudo"?: string,"role"?: string,"version_charte"?: string
                   }
                   Relationships: [
                     
@@ -621,6 +621,12 @@ isOneToOne: false
 "fins_a_prevenir":
 { Args: Record<PropertyKey, never>; Returns: string[]
                            },
+"inactifs_a_prevenir":
+{ Args: Record<PropertyKey, never>; Returns: string[]
+                           },
+"inactifs_a_supprimer":
+{ Args: Record<PropertyKey, never>; Returns: string[]
+                           },
 "journaliser_telechargement":
 { Args: { "p_campagne": string,"p_depot": string }; Returns: string
                            },
@@ -694,11 +700,17 @@ isOneToOne: false
 "regler_replique":
 { Args: { "p_audit": string,"p_campagne": string,"p_masquee": boolean }; Returns: boolean
                            },
+"reinitialiser_inactivite":
+{ Args: Record<PropertyKey, never>; Returns: number
+                           },
 "rendre_verrou":
 { Args: { "p_detenteur": string,"p_nom": string }; Returns: boolean
                            },
 "reserver_envoi":
 { Args: { "p_campagne": string,"p_type"?: string }; Returns: Json
+                           },
+"reserver_inactivite":
+{ Args: { "p_compte": string }; Returns: string
                            },
 "reserver_resultats":
 { Args: { "p_campagne": string }; Returns: Json

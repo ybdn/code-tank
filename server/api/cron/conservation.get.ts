@@ -2,7 +2,8 @@ import { serverSupabaseServiceRole } from '#supabase/server'
 
 // Appelée une fois par jour par le planificateur de l'hébergeur (vercel.json). Les tâches de conservation arrivent avec le schéma
 // qu'elles purgent (epic 6) : expiration des campagnes échues et archivage 30 jours après la publication (chaque fonction SQL traite
-// 50 campagnes au plus par passage, le reste attend le suivant), e-mails d'expiration et de rappel. Un échec d'une tâche est
+// 50 campagnes au plus par passage, le reste attend le suivant), e-mails d'expiration et de rappel, comptes inactifs depuis 24 mois (story 6.5 : prévenus
+// puis supprimés 30 jours après, 50 au plus à chaque étape). Un échec d'une tâche est
 // journalisé par code et ne fait pas échouer les autres. Elle déclenche aussi le jury, filet d'AD-7 si un appel après dépôt s'est perdu ; sans
 // attendre sa réponse ni échouer avec lui (appelerJury ne lève jamais). Elle clôture enfin toute clé du Boss de plus de 48 h ou
 // dont la campagne n'est plus en délibération (story 4.6, AD-4 (4)), et prévient le Boss d'une délibération terminée (story 4.7). Réponse : des compteurs, jamais une donnée personnelle.
@@ -31,6 +32,25 @@ export default defineEventHandler(async (event) => {
   }
   const expirees = await passer('Expiration des campagnes', 'expirer_echues')
   const archivees = await passer('Archivage des campagnes', 'archiver_echues')
+  // Comptes inactifs (story 6.5) : marque remise à nul pour qui s'est reconnecté, e-mail aux nouveaux inactifs, suppression de ceux prévenus
+  // depuis plus de 30 jours. Avant les e-mails d'expiration : la suppression d'un Boss expire sa campagne, dont ce passage prévient les participants.
+  const reconnectes = await service.rpc('reinitialiser_inactivite')
+  if (reconnectes.error) console.error('Marques d\'inactivité : remise à nul en échec,', reconnectes.error.code)
+  const inactifs = await service.rpc('inactifs_a_prevenir')
+  if (inactifs.error) console.error('Liste des comptes à prévenir : échec,', inactifs.error.code)
+  const comptesPrevenus = (await Promise.all(((inactifs.data ?? []) as string[]).map((id) => prevenirInactivite(event, id)))).filter(Boolean).length
+  const aSupprimer = await service.rpc('inactifs_a_supprimer')
+  if (aSupprimer.error) console.error('Liste des comptes à supprimer : échec,', aSupprimer.error.code)
+  let comptesSupprimes = 0
+  // Un par un : chaque suppression verrouille des campagnes, efface des fichiers et appelle Auth. Un échec n'arrête pas les suivants.
+  for (const id of (aSupprimer.data ?? []) as string[]) {
+    try {
+      await effacerCompte(event, id)
+      comptesSupprimes++
+    } catch (e) {
+      console.error('Suppression d\'un compte inactif : échec,', (e as { code?: string }).code ?? 'sans code')
+    }
+  }
   const expirations = (await prevenir('E-mail d\'expiration', 'expirations_a_prevenir', (id) => prevenirExpiration(event, id))).reduce((a, b) => a + b, 0)
   const rappels = (await prevenir('E-mail de rappel', 'rappels_a_prevenir', (id) => prevenirRappel(event, id))).filter(Boolean).length
   const { data, error } = await serverSupabaseServiceRole(event).rpc('cloturer_cles_expirees')
@@ -48,5 +68,5 @@ export default defineEventHandler(async (event) => {
   if (resultats.error) console.error('Liste des résultats à prévenir :', resultats.error.code)
   const courriels = await Promise.all(((resultats.data ?? []) as string[]).map((id) => prevenirResultats(event, id)))
   return { ...(data as { cles_cloturees: number; echecs: number }), fins_prevenues: envois.filter(Boolean).length, resultats_prevenus: courriels.reduce((a, b) => a + b, 0),
-    expirees, archivees, expirations_prevenues: expirations, rappels_prevenus: rappels }
+    expirees, archivees, expirations_prevenues: expirations, rappels_prevenus: rappels, comptes_prevenus: comptesPrevenus, comptes_supprimes: comptesSupprimes }
 })

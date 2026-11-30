@@ -55,7 +55,10 @@ create table public.compte (
   role text not null default 'membre' check (role in ('membre', 'admin')),
   etat text not null check (etat in ('en_attente', 'actif', 'suspendu')),
   etat_le timestamptz not null default now(),
-  cree_le timestamptz not null default now()
+  cree_le timestamptz not null default now(),
+  -- E-mail « suppression dans 30 jours sans connexion » (story 6.5, AD-12) : posé par reserver_inactivite seule, avant l'envoi ;
+  -- remis à null par reinitialiser_inactivite quand le compte se reconnecte.
+  prevenu_inactivite_le timestamptz
 );
 -- Unique sans tenir compte de la casse : « Ada » et « ada » sont le même pseudo.
 create unique index compte_pseudo_unique on public.compte (lower(pseudo));

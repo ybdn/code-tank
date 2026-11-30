@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { courrielExpiration, courrielRappel } from '../../server/utils/courriel'
+import { courrielExpiration, courrielInactivite, courrielRappel } from '../../server/utils/courriel'
 
 describe('e-mail « campagne expirée »', () => {
   it('objet préfixé ; le Boss et le participant lisent chacun leur texte, sans lien', () => {
@@ -34,5 +34,16 @@ describe('e-mail de rappel du Boss', () => {
     ['publier', 'relis les répliques puis publie'],
   ] as const)('étape %s : ce qui reste à faire', (etape, extrait) => {
     expect(rappel(etape).texte).toContain(extrait)
+  })
+})
+
+describe('e-mail « suppression dans 30 jours sans connexion »', () => {
+  it('objet préfixé, délai de 30 jours, un seul lien vers Mon compte sans double slash', () => {
+    const { sujet, texte } = courrielInactivite('https://code-tank.ybdn.io/')
+    expect(sujet).toBe('Code Tank — ton compte sera supprimé dans 30 jours')
+    expect(texte).toContain('30 jours')
+    expect(texte).toContain('24 mois')
+    expect(texte).toContain('candidat supprimé')
+    expect(texte.match(/https?:\/\/\S+/g)).toEqual(['https://code-tank.ybdn.io/compte'])
   })
 })
