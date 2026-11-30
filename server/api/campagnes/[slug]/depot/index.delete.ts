@@ -3,7 +3,7 @@ import { serverSupabaseServiceRole } from '#supabase/server'
 // Retrait du dépôt (story 3.3) : retirer_depot, avec le JWT de l'appelant, revérifie tout, supprime la ligne et rend les
 // chemins de effacer_archives (AD-11), que la route efface du bucket avec la clé de service. La ligne est déjà partie : un
 // échec d'effacement est journalisé (code seulement), pas montré au candidat.
-// shortcut: un objet dont l'effacement échoue reste dans le bucket ; objets_abandonnes (AD-11, epic 6) le nettoiera.
+// Un objet dont l'effacement échoue reste dans le bucket ; objets_abandonnes (story 6.6) le rend au cron.
 export default defineEventHandler(async (event) => {
   const { client, id } = await campagneDeLInscrit(event)
   const { data: chemins, error } = await client.rpc('retirer_depot', { p_campagne: id })

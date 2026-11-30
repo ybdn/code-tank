@@ -170,9 +170,9 @@ pnpm build
 - `server/utils/jury.ts` : `appelerJury`, réveil du jury (dépôt privé) par `POST <NUXT_JURY_URL>`, jamais bloquant.
 - `server/utils/conservation.ts` : `verifierCron`, contrôle de `CRON_SECRET` en temps constant (**404** sinon).
   `GET /api/cron/conservation`, appelée chaque jour par le planificateur de Vercel (`vercel.json`) : les tâches de
-  conservation arrivent avec l'epic 6 (expiration, rappel et archivage ci-dessous ; la suppression des comptes inactifs ci-dessous ; la purge des journaux reste à venir) ; elle réveille le jury (`appelerJury`, sans attendre ni échouer avec lui, filet d'AD-7), puis appelle
+  conservation arrivent avec l'epic 6 (expiration, rappel et archivage ci-dessous ; la suppression des comptes inactifs ci-dessous ; les purges ci-dessous) ; elle réveille le jury (`appelerJury`, sans attendre ni échouer avec lui, filet d'AD-7), puis appelle
   `cloturer_cles_expirees` (story 4.6) : toute clé du Boss de plus de 48 h, ou dont la campagne n'est plus en `deliberation`, est
-  clôturée de force (sans effet sous 48 h, revérifié sous le verrou), une campagne en erreur ne bloquant pas les suivantes ; enfin, il prévient le Boss de chaque campagne `prete` pas encore prévenue (`fins_a_prevenir`, `prevenirFin`). Réponse `{ cles_cloturees, echecs, fins_prevenues, resultats_prevenus, expirees, archivees, expirations_prevenues, rappels_prevenus, comptes_prevenus, comptes_supprimes }` (story 5.5 : `resultats_a_prevenir`, `prevenirResultats` ; epic 6 : compteurs seuls, jamais une donnée personnelle). Le cron étant quotidien, une clé vit au plus 48 h + 24 h.
+  clôturée de force (sans effet sous 48 h, revérifié sous le verrou), une campagne en erreur ne bloquant pas les suivantes ; enfin, il prévient le Boss de chaque campagne `prete` pas encore prévenue (`fins_a_prevenir`, `prevenirFin`). Réponse `{ cles_cloturees, echecs, fins_prevenues, resultats_prevenus, expirees, archivees, expirations_prevenues, rappels_prevenus, comptes_prevenus, comptes_supprimes, debit_purge, journaux_purges, receptions_refusees }` (story 5.5 : `resultats_a_prevenir`, `prevenirResultats` ; epic 6 : compteurs seuls, jamais une donnée personnelle). Le cron étant quotidien, une clé vit au plus 48 h + 24 h.
 - Cycle de vie (epic 6) : le cron, une fois par jour, appelle `expirer_echues()` (story 6.1 : toute campagne non publiée dont
   `date_resultats` est passée, bloquée comprise, passe `expiree`, sa clé du Boss est effacée de Vault, ses audits en vol
   abandonnés, rien n'est publié) et `archiver_echues()` (story 6.3 : toute campagne `publiee` depuis plus de 30 jours passe
@@ -186,6 +186,12 @@ pnpm build
   fait pas échouer les autres. `expirer_campagne(campagne)` (rôle de service) expire une campagne sans regarder l'échéance et rend
   ses chemins : la suppression du compte d'un Boss (story 6.4) l'appelle. Une campagne expirée n'est plus active : son Boss en
   crée une autre.
+- Purges (story 6.6) : `purger_debit()` efface les lignes `debit` de plus de 24 h (10 000 au plus par passage) ; `purger_journaux()`
+  efface `telechargement` et `engagement` d'une campagne terminée depuis plus d'un an (`publiee` et `archivee` : depuis `publiee_le` ;
+  `expiree` : depuis `date_resultats`, aucune colonne ne date l'expiration ; 5 000 lignes de chaque au plus) ; `objets_abandonnes()`
+  refuse (motif `CONTROLE_IMPOSSIBLE`) toute `reception` encore `en_attente` après 3 tentatives ou 24 h, puis rend (500 au plus) les
+  objets du bucket `depots` de plus de 24 h que ni un `depot` (zip, archive filtrée) ni une réception en attente ne cite, que le cron
+  efface par l'API Storage ; un objet resté est rendu au passage suivant. Rôle de service seul.
 - Suppression de compte (story 6.4) : `DELETE /api/compte` (session vérifiée, JSON, corps `{ "confirmation": true }` sinon **400**) appelle
   `effacerCompte` (`server/utils/conservation.ts`) : `supprimer_compte(compte)` (rôle de service, `for update` sur chaque campagne
   concernée dans l'ordre des id), effacement des chemins rendus, puis `auth.admin.deleteUser` ; la ligne `compte` part avec l'utilisateur

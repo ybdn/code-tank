@@ -280,3 +280,23 @@ describe('comptes inactifs (story 6.5)', () => {
     expect(ligne(`select prevenu_inactivite_le is null from public.compte where id = '${revenant.u.id}'`)).toBe('t')
   })
 })
+
+describe('cron : purges (story 6.6)', () => {
+  it('un envoi sans dépôt vieux de 25 h est effacé du bucket, un envoi récent reste ; le débit de plus de 24 h part', async () => {
+    const envoyerZip = async (chemin: string) => expect((await fetch(`${API}/storage/v1/object/depots/${chemin}`, {
+      method: 'POST', headers: { apikey: statut.SERVICE_ROLE_KEY, authorization: `Bearer ${statut.SERVICE_ROLE_KEY}`, 'content-type': 'application/zip' }, body: 'PK',
+    })).status).toBe(200)
+    const vieux = `${randomUUID()}/${randomUUID()}/${randomUUID()}.zip`
+    const recent = `${randomUUID()}/${randomUUID()}/${randomUUID()}.zip`
+    await envoyerZip(vieux)
+    await envoyerZip(recent)
+    sql(`update storage.objects set created_at = now() - interval '25 hours' where bucket_id = 'depots' and name = '${vieux}'`)
+    sql(`insert into public.debit (empreinte, action, le) values (repeat('d', 64), 'purge', now() - interval '25 hours')`)
+    expect((await cron()).debit_purge).toBeGreaterThanOrEqual(1)
+    expect(await present(vieux)).toBe(false)
+    expect(await present(recent)).toBe(true)
+    expect(ligne(`select count(*) from public.debit where action = 'purge'`)).toBe('0')
+    sql(`delete from public.debit where action = 'purge'`)
+    await fetch(`${API}/storage/v1/object/depots/${recent}`, { method: 'DELETE', headers: { apikey: statut.SERVICE_ROLE_KEY, authorization: `Bearer ${statut.SERVICE_ROLE_KEY}` } })
+  })
+})

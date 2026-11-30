@@ -3,7 +3,7 @@ import { serverSupabaseServiceRole } from '#supabase/server'
 // Appelée une fois par jour par le planificateur de l'hébergeur (vercel.json). Les tâches de conservation arrivent avec le schéma
 // qu'elles purgent (epic 6) : expiration des campagnes échues et archivage 30 jours après la publication (chaque fonction SQL traite
 // 50 campagnes au plus par passage, le reste attend le suivant), e-mails d'expiration et de rappel, comptes inactifs depuis 24 mois (story 6.5 : prévenus
-// puis supprimés 30 jours après, 50 au plus à chaque étape). Un échec d'une tâche est
+// puis supprimés 30 jours après, 50 au plus à chaque étape), purges du débit, des journaux et des envois abandonnés (story 6.6). Un échec d'une tâche est
 // journalisé par code et ne fait pas échouer les autres. Elle déclenche aussi le jury, filet d'AD-7 si un appel après dépôt s'est perdu ; sans
 // attendre sa réponse ni échouer avec lui (appelerJury ne lève jamais). Elle clôture enfin toute clé du Boss de plus de 48 h ou
 // dont la campagne n'est plus en délibération (story 4.6, AD-4 (4)), et prévient le Boss d'une délibération terminée (story 4.7). Réponse : des compteurs, jamais une donnée personnelle.
@@ -51,6 +51,25 @@ export default defineEventHandler(async (event) => {
       console.error('Suppression d\'un compte inactif : échec,', (e as { code?: string }).code ?? 'sans code')
     }
   }
+  // Purges (story 6.6) : débit de plus de 24 h, journaux d'une campagne terminée depuis un an, envois abandonnés (réceptions refusées,
+  // objets du bucket effacés). Chacune échoue seule.
+  const purger = async (nom: string, rpc: 'purger_debit' | 'purger_journaux'): Promise<number> => {
+    const { data, error } = await service.rpc(rpc)
+    if (error) console.error(`${nom} : échec,`, error.code)
+    return data ?? 0
+  }
+  const debitPurge = await purger('Purge du débit', 'purger_debit')
+  const journauxPurges = await purger('Purge des journaux', 'purger_journaux')
+  let receptionsRefusees = 0
+  try {
+    const { data, error } = await service.rpc('objets_abandonnes')
+    if (error) throw error
+    const { refusees, chemins } = data as { refusees: number; chemins: string[] }
+    await effacerObjets(event, chemins)
+    receptionsRefusees = refusees
+  } catch (e) {
+    console.error('Envois abandonnés : échec,', (e as { code?: string }).code ?? 'sans code')
+  }
   const expirations = (await prevenir('E-mail d\'expiration', 'expirations_a_prevenir', (id) => prevenirExpiration(event, id))).reduce((a, b) => a + b, 0)
   const rappels = (await prevenir('E-mail de rappel', 'rappels_a_prevenir', (id) => prevenirRappel(event, id))).filter(Boolean).length
   const { data, error } = await serverSupabaseServiceRole(event).rpc('cloturer_cles_expirees')
@@ -68,5 +87,6 @@ export default defineEventHandler(async (event) => {
   if (resultats.error) console.error('Liste des résultats à prévenir :', resultats.error.code)
   const courriels = await Promise.all(((resultats.data ?? []) as string[]).map((id) => prevenirResultats(event, id)))
   return { ...(data as { cles_cloturees: number; echecs: number }), fins_prevenues: envois.filter(Boolean).length, resultats_prevenus: courriels.reduce((a, b) => a + b, 0),
-    expirees, archivees, expirations_prevenues: expirations, rappels_prevenus: rappels, comptes_prevenus: comptesPrevenus, comptes_supprimes: comptesSupprimes }
+    expirees, archivees, expirations_prevenues: expirations, rappels_prevenus: rappels, comptes_prevenus: comptesPrevenus, comptes_supprimes: comptesSupprimes,
+    debit_purge: debitPurge, journaux_purges: journauxPurges, receptions_refusees: receptionsRefusees }
 })

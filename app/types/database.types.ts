@@ -670,6 +670,9 @@ isOneToOne: false
 "noter_tentative_reception":
 { Args: { "p_reception": string }; Returns: number
                            },
+"objets_abandonnes":
+{ Args: Record<PropertyKey, never>; Returns: Json
+                           },
 "ouvrir_campagne":
 { Args: { "p_campagne": string }; Returns: undefined
                            },
@@ -684,6 +687,12 @@ isOneToOne: false
                            },
 "publier_campagne":
 { Args: { "p_campagne": string }; Returns: string
+                           },
+"purger_debit":
+{ Args: Record<PropertyKey, never>; Returns: number
+                           },
+"purger_journaux":
+{ Args: Record<PropertyKey, never>; Returns: number
                            },
 "rappels_a_prevenir":
 { Args: Record<PropertyKey, never>; Returns: string[]

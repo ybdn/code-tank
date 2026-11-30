@@ -247,6 +247,10 @@ revoke all on function public.rappels_a_prevenir(), public.expirations_a_preveni
 grant execute on function public.rappels_a_prevenir(), public.expirations_a_prevenir(), public.expirer_campagne(uuid),
   public.expirer_echues(), public.archiver_campagne(uuid), public.archiver_echues() to service_role;
 
+-- Purges (story 6.6) : rôle de service seul (PostgREST les exposerait : n'importe quel compte ferait refuser des réceptions ou purger des journaux).
+revoke all on function public.purger_debit(), public.purger_journaux(), public.objets_abandonnes() from public, anon, authenticated;
+grant execute on function public.purger_debit(), public.purger_journaux(), public.objets_abandonnes() to service_role;
+
 -- Suppression de compte et comptes inactifs (stories 6.4 et 6.5) : rôle de service seul, jamais authenticated (PostgREST les
 -- exposerait : n'importe quel compte ferait supprimer celui d'un autre, ou poserait la marque d'un e-mail).
 revoke all on function public.supprimer_compte(uuid), public.reserver_inactivite(uuid), public.inactifs_a_prevenir(),

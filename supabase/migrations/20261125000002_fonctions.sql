@@ -541,8 +541,7 @@ begin
   end if;
   -- Une réception refusée ne survit pas au départ : sa présentation reviendrait à la réinscription. Son zip est effacé par
   -- prive au refus (story 3.4).
-  -- shortcut: si cet effacement a échoué, le zip reste dans le bucket sans ligne qui le cite, jusqu'à objets_abandonnes
-  -- (AD-11, epic 6).
+  -- Si cet effacement a échoué, objets_abandonnes (story 6.6) rend le zip resté au bucket.
   delete from public.reception r using public.participation p
   where p.id = r.participation_id and p.campagne_id = p_campagne and p.compte_id = auth.uid();
 end
@@ -652,8 +651,8 @@ $$;
 -- porté par une réception ou un dépôt est refusé. Textes rognés de leurs blancs de bord ; demande vide : aucune. Le premier
 -- dépôt de la campagne fige ses règles et le rôle du Boss. Exécutable par authenticated (PostgREST l'expose) : toutes les
 -- règles vivent ici, limite de débit par compte comprise.
--- shortcut: l'archive d'une réception refusée est effacée par prive au refus ; si cet effacement a échoué, elle reste dans le
--- bucket une fois la réception remplacée, jusqu'à objets_abandonnes (AD-11, epic 6).
+-- L'archive d'une réception refusée est effacée par prive au refus ; si cet effacement a échoué, objets_abandonnes (story 6.6)
+-- la rend une fois la réception remplacée.
 create function public.deposer(p_campagne uuid, p_chemin text, p_presentation text, p_demande text, p_droit_declare boolean)
 returns void
 language plpgsql security definer set search_path = ''
@@ -1954,8 +1953,7 @@ $$;
 -- et archives filtrées des dépôts, zips des réceptions) ; null si la campagne n'existe pas ou n'est plus expirable (publiée,
 -- archivée, déjà expirée). Ne regarde pas l'échéance : expirer_echues la choisit, et la suppression du compte d'un Boss (story 6.4)
 -- l'appelle sans attendre. Verrou de la campagne (for update), comme toute écriture sur elle. Les lignes restent : seul le code part.
--- shortcut: si le cron échoue à effacer un chemin rendu, l'objet reste dans le bucket (la campagne n'est plus listée) ; à revoir
--- avec objets_abandonnes (story 6.6).
+-- Si le cron échoue à effacer un chemin rendu, objets_abandonnes (story 6.6) le rend le lendemain.
 create function public.expirer_campagne(p_campagne uuid)
 returns text[]
 language plpgsql security definer set search_path = ''
@@ -2075,7 +2073,7 @@ $$;
 --   (la vue classement l'affiche « candidat supprimé »).
 -- - Toute autre participation (campagne non publiée, ou sans dépôt) : supprimée avec dépôt, audits, vote, réception.
 -- Un audit en vol disparu est ignoré par prive : enregistrer_audit répond CT404 (ou CT409 si la campagne a expiré), refus sans effet.
--- shortcut: engagement et telechargement gardent leur ligne sans compte (trace d'AD-9, purgée à un an par la story 6.6) ;
+-- shortcut: engagement et telechargement gardent leur ligne sans compte (trace d'AD-9, purgée un an après la fin de la campagne par purger_journaux, story 6.6) ;
 -- à effacer si la CNIL ou un avis juridique l'exige.
 create function public.supprimer_compte(p_compte uuid)
 returns text[]
@@ -2166,4 +2164,73 @@ as $$
     update public.compte c set prevenu_inactivite_le = null from auth.users u
     where u.id = c.id and u.last_sign_in_at > c.prevenu_inactivite_le returning 1)
   select count(*)::integer from m
+$$;
+
+
+-- Purges (story 6.6, FR35, AD-5 (6), AD-11, § 9) ---------------------------------------------------------------------------------
+-- Rôle de service seul. Le cron les appelle chaque jour ; chaque passage est borné, le reste attend le suivant.
+
+-- Limite de débit : efface les lignes de plus de 24 h, de toute empreinte (consommer_debit ne purge que celle qu'il consulte).
+-- Rend leur nombre. 10 000 au plus par passage.
+create function public.purger_debit()
+returns integer
+language sql security definer set search_path = ''
+as $$
+  with m as (
+    delete from public.debit where ctid in (select ctid from public.debit where le < now() - interval '24 hours' limit 10000) returning 1)
+  select count(*)::integer from m
+$$;
+
+-- Journaux d'une campagne terminée depuis plus d'un an : telechargement et engagement. « Terminée » : publiee et archivee comptent
+-- depuis publiee_le ; expiree depuis date_resultats (aucune colonne ne date l'expiration : elle suit l'échéance, sauf la suppression du
+-- compte d'un Boss, plus tôt, qui ne fait que retarder la purge). Les autres statuts ne sont pas terminés. Rend le nombre de lignes
+-- effacées. 5 000 de chaque au plus par passage. La purge des signalements arrive avec leur table (story 7.1).
+-- shortcut: une campagne expirée est datée de date_resultats ; à revoir si une colonne expiree_le apparaît.
+create function public.purger_journaux()
+returns integer
+language sql security definer set search_path = ''
+as $$
+  with fin as (
+    select id from public.campagne
+    where case when statut in ('publiee', 'archivee') then publiee_le when statut = 'expiree' then date_resultats end < now() - interval '1 year'),
+  t as (
+    delete from public.telechargement where id in (
+      select x.id from public.telechargement x join fin on fin.id = x.campagne_id limit 5000) returning 1),
+  e as (
+    delete from public.engagement where id in (
+      select x.id from public.engagement x join fin on fin.id = x.campagne_id limit 5000) returning 1)
+  select ((select count(*) from t) + (select count(*) from e))::integer
+$$;
+
+-- Envois abandonnés (AD-11) : refuse toute réception encore en_attente après 3 tentatives ou 24 h (motif CONTROLE_IMPOSSIBLE, comme
+-- prive au 4e essai), puis rend les objets du bucket depots âgés de plus de 24 h que ni un dépôt (zip, archive filtrée) ni une
+-- réception en attente (zip, archive filtrée en préparation) ne cite : envois sans dépôt confirmé, restes d'un effacement raté,
+-- archives de réceptions refusées. Le cron les efface par l'API Storage (storage.objects ne se supprime pas en SQL) ; un objet resté
+-- est rendu au passage suivant. Rend { refusees, chemins } : 100 réceptions et 500 chemins au plus par passage.
+-- shortcut: une 3e tentative encore en cours à l'instant du passage est refusée avec les autres (accepter_depot la verra abandonnée) ;
+-- à revoir si prive allonge ses essais.
+create function public.objets_abandonnes()
+returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_n integer := 0;
+  v_id uuid;
+begin
+  for v_id in
+    select id from public.reception where statut = 'en_attente' and (tentatives >= 3 or cree_le < now() - interval '24 hours')
+    order by cree_le limit 100
+  loop
+    if public.refuser_reception(v_id, '[{"code": "CONTROLE_IMPOSSIBLE", "message": "Le contrôle de ton archive n''a pas pu se faire. Redépose-la ou écris à support@ybdn.io."}]') is not null then
+      v_n := v_n + 1;
+    end if;
+  end loop;
+  return jsonb_build_object('refusees', v_n, 'chemins', to_jsonb(array(
+    select o.name from storage.objects o
+    where o.bucket_id = 'depots' and o.created_at < now() - interval '24 hours'
+      and not exists (select 1 from public.depot d where o.name in (d.chemin_stockage, d.chemin_filtre))
+      and not exists (select 1 from public.reception r where r.statut = 'en_attente'
+        and o.name in (r.chemin_stockage, regexp_replace(r.chemin_stockage, '\.zip$', '.filtre.zip')))
+    order by o.created_at limit 500)));
+end
 $$;
