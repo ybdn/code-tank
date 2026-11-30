@@ -185,6 +185,10 @@ describe('page du Boss', () => {
     expect(page).not.toContain('<i>Réplique</i>')
     expect(page).toMatch(/Outillage et doc : README, lint, CI, instructions de lancement(&nbsp;|\u00a0): 6\/10/)
     expect(page).toContain('ce dépôt n&#39;a pas de score')
+    // Ordre de l'accueil : Sudo, Refacto, Lint, Pitch (la base les rend par ordre alphabétique).
+    const ordre = ['Sudo', 'Refacto', 'Lint', 'Pitch'].map((nom) => page.indexOf(`<strong>${nom}</strong>`))
+    expect(ordre.every((i) => i > 0)).toBe(true)
+    expect([...ordre].sort((a, b) => a - b)).toEqual(ordre)
     expect(page).not.toContain('Enregistrer mon vote')
     expect(page).not.toContain('Verrouiller mes votes')
     for (const secret of ['PREUVE', 'JUSTIFICATION', 'POINT-FORT', 'PISTE']) expect(page).not.toContain(secret)
@@ -198,6 +202,19 @@ describe('page du Boss', () => {
       expect(page).toContain('Verrouiller mes votes')
       expect(page).not.toContain('Réplique')
       expect(page).not.toContain('Le jury</h4>')
+      expect(page).toMatch(/1(&nbsp;|\u00a0)000 caractères au plus\./)
+      expect(page).not.toContain('maxlength')
+      // Aucun dépôt noté ni aucun vote : la page dit qu'un vote au moins est exigé, comme verrouiller_votes.
+      const participations = juge.participations.map((p) => `'${p.participation}'`).join(', ')
+      const depotsJuge = juge.participations.map((p) => `'${p.depot}'`).join(', ')
+      sql(`update public.audit set statut = 'echec' where depot_id in (${depotsJuge}) and jure = 'sudo'; delete from public.vote_boss where participation_id in (${participations})`)
+      const sansNote = (await lire(`/boss/${juge.slug}`, bossJuge.cookie)).texte
+      expect(sansNote).toContain('il en faut au moins un pour verrouiller')
+      expect(sansNote).toContain('un vote au moins est exigé pour verrouiller')
+      expect(sansNote).not.toContain('ton vote n&#39;est pas exigé')
+      expect((await verrouiller()).json.message).toBe('Aucun vote à verrouiller.')
+      sql(`update public.audit set statut = 'termine' where depot_id in (${depotsJuge}) and jure = 'sudo';
+        insert into public.vote_boss (participation_id, note, commentaire) values ('${juge.participations[0]!.participation}', 8, 'Solide.')`)
       // Délibération : le formulaire reste, pas le verrouillage.
       sansDeclencheur(`update public.campagne set statut = 'deliberation' where id = '${juge.id}'`)
       const enCours = (await lire(`/boss/${juge.slug}`, bossJuge.cookie)).texte

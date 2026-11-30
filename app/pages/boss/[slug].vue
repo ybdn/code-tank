@@ -222,6 +222,12 @@ async function telecharger(depot: string, pseudo: string) {
 const votesVerrouilles = computed(() => depotsJuge.value.some((d) => d.votes_verrouilles))
 // Dépôts notés par le jury sans vote : verrouiller_votes les refuse.
 const votesManquants = computed(() => depotsJuge.value.filter((d) => d.note_jury && d.note_boss === null).length)
+// verrouiller_votes exige aussi un vote au moins : sans dépôt noté, le vote sur un dépôt sans score n'est plus facultatif.
+const unDepotNote = computed(() => depotsJuge.value.some((d) => d.note_jury))
+const aucunVote = computed(() => depotsJuge.value.every((d) => d.note_boss === null))
+// Agents dans l'ordre de l'accueil (Sudo, Refacto, Lint, Pitch), celui de NOM_JURE ; la base les rend par ordre alphabétique.
+const ORDRE_JURES = Object.keys(NOM_JURE)
+const juryOrdonne = (jury: AuditJury[]) => [...jury].sort((a, b) => ORDRE_JURES.indexOf(a.jure) - ORDRE_JURES.indexOf(b.jure))
 // Saisies par participation, remplies des votes rangés à la première lecture ; une relecture n'écrase pas une saisie en cours.
 const saisies = ref<Record<string, { note: string | number; commentaire: string }>>({})
 watch(depotsJuge, (liste) => {
@@ -243,8 +249,8 @@ async function voter(d: DepotBoss) {
     const r = await $fetch<{ note: number; commentaire: string | null }>(`/api/boss/${encodeURIComponent(slug)}/votes/${d.participation_id}`, {
       method: 'PUT', body: { note: saisie.note === '' ? null : Number(saisie.note), commentaire: saisie.commentaire },
     })
-    d.note_boss = r.note
-    d.commentaire_boss = r.commentaire
+    // data de useFetch n'est pas profonde (Nuxt 4) : modifier d ne redessinerait rien, data.value est remplacée.
+    if (data.value) data.value = { ...data.value, depots: data.value.depots.map((x) => x.participation_id === d.participation_id ? { ...x, note_boss: r.note, commentaire_boss: r.commentaire } : x) }
     saisie.commentaire = r.commentaire ?? ''
     annonceVote.value = `Vote enregistré : ${d.pseudo ?? 'compte supprimé'}, ${r.note}/10.`
   } catch (e) {
@@ -259,6 +265,7 @@ async function verrouiller() {
   if (occupe.value || !confirm('Verrouiller tes votes ? Ils ne changeront plus.')) return
   occupe.value = true
   annonce.value = ''
+  annonceVote.value = ''
   alerte.value = ''
   try {
     await $fetch(`/api/boss/${encodeURIComponent(slug)}/votes/verrouillage`, { method: 'POST', body: {} })
@@ -427,11 +434,12 @@ async function supprimer() {
                 <div class="champ">
                   <label :for="`note-${d.participation_id}`">Note sur 10</label>
                   <input :id="`note-${d.participation_id}`" v-model="saisies[d.participation_id]!.note" type="number" min="0" max="10" step="1" required inputmode="numeric" :aria-describedby="`aide-note-${d.participation_id} depot-${d.depot_id}`">
-                  <p :id="`aide-note-${d.participation_id}`" class="champ__aide">{{ d.note_boss === null ? 'Pas encore de vote.' : `Vote enregistré\u00a0: ${d.note_boss}/10.` }}{{ d.note_jury === false && data.statut === 'prete' ? ' Le jury n\'a pas noté ce dépôt (audit en échec ou dépôt trop gros)\u00a0: ton vote n\'est pas exigé.' : '' }}</p>
+                  <p :id="`aide-note-${d.participation_id}`" class="champ__aide">{{ d.note_boss === null ? 'Pas encore de vote.' : `Vote enregistré\u00a0: ${d.note_boss}/10.` }}{{ d.note_jury === false && data.statut === 'prete' ? ` Le jury n'a pas noté ce dépôt (audit en échec ou dépôt trop gros)\u00a0: ${unDepotNote ? 'ton vote n\'est pas exigé.' : 'aucun dépôt n\'a de score, un vote au moins est exigé pour verrouiller.'}` : '' }}</p>
                 </div>
                 <div class="champ">
                   <label :for="`commentaire-${d.participation_id}`">Commentaire (facultatif)</label>
-                  <textarea :id="`commentaire-${d.participation_id}`" v-model="saisies[d.participation_id]!.commentaire" rows="3" maxlength="1000" />
+                  <textarea :id="`commentaire-${d.participation_id}`" v-model="saisies[d.participation_id]!.commentaire" rows="3" :aria-describedby="`aide-commentaire-${d.participation_id}`" />
+                  <p :id="`aide-commentaire-${d.participation_id}`" class="champ__aide">1&nbsp;000 caractères au plus.</p>
                 </div>
                 <p class="btns"><button class="btn" type="submit" :aria-disabled="!!vote" :aria-describedby="`depot-${d.depot_id}`">Enregistrer mon vote</button></p>
               </form>
@@ -439,7 +447,7 @@ async function supprimer() {
                 <h4>Le jury</h4>
                 <p v-if="d.note_jury === false">Au moins un audit n'a pas abouti&nbsp;: ce dépôt n'a pas de score.</p>
                 <ul v-if="d.jury.length">
-                  <li v-for="a in d.jury" :key="a.jure">
+                  <li v-for="a in juryOrdonne(d.jury)" :key="a.jure">
                     <p><strong>{{ NOM_JURE[a.jure] ?? a.jure }}</strong>&nbsp;: {{ VERDICT[a.verdict] ?? a.verdict }}</p>
                     <ul>
                       <li v-for="n in a.notes" :key="n.cle">{{ n.libelle }}&nbsp;: {{ n.note === null ? 'non calculée' : `${n.note}/10` }}</li>
@@ -456,6 +464,7 @@ async function supprimer() {
             <h2>Verrouiller mes votes</h2>
             <p>Une fois verrouillés, tes votes ne changent plus, et tu lis les notes, verdicts et répliques des quatre agents.</p>
             <p v-if="votesManquants">Il te manque {{ votesManquants }} vote{{ votesManquants > 1 ? 's' : '' }} sur les dépôts notés par le jury.</p>
+            <p v-else-if="aucunVote">Aucun vote pour l'instant&nbsp;: il en faut au moins un pour verrouiller.</p>
             <p class="btns"><button class="btn btn--primary" type="button" :aria-disabled="occupe" @click="verrouiller">Verrouiller mes votes</button></p>
           </template>
         </template>
