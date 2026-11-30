@@ -122,6 +122,13 @@ pnpm build
   `verrouiller_votes` : campagne `prete`, un vote par dépôt noté par le jury, au moins un vote (**409** sinon) ; pose
   `verrouille_le` sur tous ses votes ; réponse `{ verrouille_le }`. Sur `/boss/[slug]`, un formulaire de vote par dépôt, le bloc
   « Verrouiller mes votes » en `prete`, puis le vote figé et, par agent, verdict, notes par critère et réplique.
+- Répliques (story 5.3, SPECS § 6) : `depots` porte aussi `repliques`, en `prete` seulement, pour le Boss joueur et pour le Boss
+  juge dont les votes sont verrouillés (nul sinon) : un élément par audit terminé `{ audit, jure, replique, masquee }`, sans note,
+  verdict, preuve ni code. `POST /api/boss/[slug]/repliques/[audit]` (corps `{ masquee: booléen }`) : forme uuid (**404**), Boss
+  (**404**), JSON (**415**), corps (**400**), puis `regler_replique` (JWT du Boss) : étape autre que `prete`, Boss juge aux votes
+  non verrouillés, campagne bloquée ou échue, compte non actif : **409** ; audit hors de la campagne ou sans réplique : **404**.
+  Seul `audit.replique_masquee` change (aucune note, aucune régénération) ; réponse `{ masquee }`. Sur `/boss/[slug]`, la section
+  « Relire les répliques » : un bouton Masquer ou Démasquer par réplique.
 - `server/utils/json.ts` : `exigerJson`, **415** pour toute route d'écriture dont le corps n'est pas du JSON.
 - `server/utils/debit.ts` : limite de débit par adresse IP (`limiter`, plafonds dans `PLAFONDS`). L'IP n'est jamais stockée :
   seule son empreinte HMAC-SHA-256 (`NUXT_SECRET_DEBIT`) part à `consommer_debit`. Sans secret ou base injoignable : **503** ;

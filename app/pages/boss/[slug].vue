@@ -232,7 +232,7 @@ const unDepotNote = computed(() => depotsJuge.value.some((d) => d.note_jury))
 const aucunVote = computed(() => depotsJuge.value.every((d) => d.note_boss === null))
 // Agents dans l'ordre de l'accueil (Sudo, Refacto, Lint, Pitch), celui de NOM_JURE ; la base les rend par ordre alphabétique.
 const ORDRE_JURES = Object.keys(NOM_JURE)
-const juryOrdonne = (jury: AuditJury[]) => [...jury].sort((a, b) => ORDRE_JURES.indexOf(a.jure) - ORDRE_JURES.indexOf(b.jure))
+const juryOrdonne = <T extends { jure: string }>(jury: T[]) => [...jury].sort((a, b) => ORDRE_JURES.indexOf(a.jure) - ORDRE_JURES.indexOf(b.jure))
 // Saisies par participation, remplies des votes rangés à la première lecture ; une relecture n'écrase pas une saisie en cours.
 const saisies = ref<Record<string, { note: string | number; commentaire: string }>>({})
 watch(depotsJuge, (liste) => {
@@ -286,6 +286,29 @@ async function verrouiller() {
     await echec(e)
   } finally {
     occupe.value = false
+  }
+}
+
+// Répliques (story 5.3) : en prête, le Boss joueur et le Boss juge verrouillé relisent celles des agents et masquent ou démasquent
+// chacune ; ni note ni régénération. La base revérifie tout (regler_replique).
+const depotsRepliques = computed(() => (data.value?.depots ?? []).filter((d) => d.repliques?.length))
+const annonceReplique = ref('')
+const reglage = ref('')
+async function regler(d: DepotBoss, r: Replique) {
+  if (reglage.value) return
+  reglage.value = r.audit
+  annonceReplique.value = ''
+  alerte.value = ''
+  try {
+    const { masquee } = await $fetch<{ masquee: boolean }>(`/api/boss/${encodeURIComponent(slug)}/repliques/${r.audit}`, { method: 'POST', body: { masquee: !r.masquee } })
+    // data de useFetch n'est pas profonde (Nuxt 4) : data.value est remplacée.
+    if (data.value) data.value = { ...data.value, depots: data.value.depots.map((x) => x.depot_id === d.depot_id ? { ...x, repliques: x.repliques!.map((y) => y.audit === r.audit ? { ...y, masquee } : y) } : x) }
+    annonceReplique.value = `Réplique de ${NOM_JURE[r.jure] ?? r.jure} (${d.pseudo ?? 'compte supprimé'}) ${masquee ? 'masquée' : 'démasquée'}.`
+  } catch (e) {
+    if ((e as { statusCode?: number }).statusCode === 404) await relire()
+    await echec(e)
+  } finally {
+    reglage.value = ''
   }
 }
 
@@ -460,7 +483,6 @@ async function supprimer() {
                     <ul>
                       <li v-for="n in a.notes" :key="n.cle">{{ n.libelle }}&nbsp;: {{ n.note === null ? 'non calculée' : `${n.note}/10` }}</li>
                     </ul>
-                    <blockquote class="replique">{{ a.replique }}</blockquote>
                   </li>
                 </ul>
               </template>
@@ -475,6 +497,23 @@ async function supprimer() {
             <p v-else-if="aucunVote">Aucun vote pour l'instant&nbsp;: il en faut au moins un pour verrouiller.</p>
             <p class="btns"><button class="btn btn--primary" type="button" :aria-disabled="occupe" @click="verrouiller">Verrouiller mes votes</button></p>
           </template>
+        </template>
+        <template v-if="depotsRepliques.length && actif">
+          <h2>Relire les répliques</h2>
+          <p>Masque une réplique blessante&nbsp;: elle ne sera pas publiée. Les notes ne changent pas, et rien n'est régénéré.</p>
+          <ul>
+            <li v-for="d in depotsRepliques" :key="d.depot_id">
+              <h3>{{ d.pseudo ?? 'Compte supprimé' }}</h3>
+              <ul>
+                <li v-for="r in juryOrdonne(d.repliques!)" :key="r.audit">
+                  <p><strong>{{ NOM_JURE[r.jure] ?? r.jure }}</strong>{{ r.masquee ? '\u00a0: masquée.' : '\u00a0:' }}</p>
+                  <blockquote class="replique">{{ r.replique }}</blockquote>
+                  <p class="btns"><button class="btn" type="button" :aria-pressed="r.masquee" :aria-disabled="!!reglage" @click="regler(d, r)">{{ r.masquee ? 'Démasquer' : 'Masquer' }}<span class="sr-only"> la réplique de {{ NOM_JURE[r.jure] ?? r.jure }}, {{ d.pseudo ?? 'compte supprimé' }}</span></button></p>
+                </li>
+              </ul>
+            </li>
+          </ul>
+          <p role="status" aria-live="polite">{{ annonceReplique }}</p>
         </template>
         <template v-if="data.statut === 'prete'">
           <h2>La délibération est terminée</h2>

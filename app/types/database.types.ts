@@ -370,7 +370,7 @@ isOneToOne: false
                            },
 "depots_du_boss":
 { Args: { "p_campagne": string }; Returns: {
-              "alerte_manipulation": boolean,"alertes_integrite": Json,"archive_disponible": boolean,"commentaire_boss": string,"depot_id": string,"jury": Json,"note_boss": number,"note_jury": boolean,"participation_id": string,"pseudo": string,"votes_verrouilles": boolean
+              "alerte_manipulation": boolean,"alertes_integrite": Json,"archive_disponible": boolean,"commentaire_boss": string,"depot_id": string,"jury": Json,"note_boss": number,"note_jury": boolean,"participation_id": string,"pseudo": string,"repliques": Json,"votes_verrouilles": boolean
             }[]
                            },
 "ecrire_tokens_exacts":
@@ -460,6 +460,9 @@ isOneToOne: false
                            },
 "regler_mode_acces":
 { Args: { "p_mode": string }; Returns: undefined
+                           },
+"regler_replique":
+{ Args: { "p_audit": string,"p_campagne": string,"p_masquee": boolean }; Returns: boolean
                            },
 "rendre_verrou":
 { Args: { "p_detenteur": string,"p_nom": string }; Returns: boolean

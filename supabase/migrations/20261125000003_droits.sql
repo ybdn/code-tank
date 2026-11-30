@@ -212,3 +212,7 @@ revoke all on public.vote_boss from service_role;
 revoke all on function public.voter(uuid, uuid, integer, text), public.verrouiller_votes(uuid) from public, anon, service_role;
 grant execute on function public.voter(uuid, uuid, integer, text), public.verrouiller_votes(uuid) to authenticated;
 revoke all on function public.depot_note(uuid), public.votes_verrouilles(uuid) from public, anon, authenticated, service_role;
+-- Répliques (story 5.3) : regler_replique, authenticated seul ; ses gardes (Boss, compte actif, prete, votes verrouillés du juge)
+-- vivent dans la fonction. Seule audit.replique_masquee change, par elle seule.
+revoke all on function public.regler_replique(uuid, uuid, boolean) from public, anon, service_role;
+grant execute on function public.regler_replique(uuid, uuid, boolean) to authenticated;

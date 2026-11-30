@@ -40,7 +40,10 @@ export type DepotBoss = {
   // commentaire, votes verrouillés ; puis, une fois verrouillés seulement, les résultats du jury (nuls avant : vote à l'aveugle).
   note_jury: boolean | null; note_boss: number | null; commentaire_boss: string | null; votes_verrouilles: boolean | null
   jury: AuditJury[] | null
+  // Répliques (story 5.3), en prete pour le Boss joueur et pour le Boss juge verrouillé ; nul sinon.
+  repliques: Replique[] | null
 }
+export type Replique = { audit: string; jure: string; replique: string; masquee: boolean }
 // Un audit terminé, tel que le Boss juge le lit après le verrouillage : jamais les preuves, points forts ni pistes.
 export type AuditJury = {
   jure: string; verdict: 'convaincu' | 'pas_convaincu'; replique: string

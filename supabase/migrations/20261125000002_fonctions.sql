@@ -1436,9 +1436,12 @@ $$;
 -- jury : nul pour le joueur et tant que les votes ne sont pas verrouillés (vote à l'aveugle) ; ensuite, un élément par audit
 -- terminé ({ jure, verdict, replique, notes: [{ cle, libelle, note }] }, critères de critere, la note calculée note_outillage
 -- pour un critère calculé), jamais les preuves, justifications, points forts, pistes ni la détection de manipulation.
+-- repliques (story 5.3, SPECS § 6) : en prete seulement, pour le Boss joueur et pour le Boss juge dont les votes sont verrouillés
+-- (nul sinon) ; un élément par audit terminé ({ audit, jure, replique, masquee }), sans note, verdict, preuve ni code.
 create function public.depots_du_boss(p_campagne uuid)
 returns table (participation_id uuid, depot_id uuid, pseudo text, alerte_manipulation boolean, alertes_integrite jsonb,
-  archive_disponible boolean, note_jury boolean, note_boss integer, commentaire_boss text, votes_verrouilles boolean, jury jsonb)
+  archive_disponible boolean, note_jury boolean, note_boss integer, commentaire_boss text, votes_verrouilles boolean, jury jsonb,
+  repliques jsonb)
 language sql stable security definer set search_path = ''
 as $$
   select p.id, d.id, co.pseudo,
@@ -1465,6 +1468,10 @@ as $$
                 else (select (e ->> 'note')::integer from jsonb_array_elements(a.resultat -> 'criteres') e
                   where e ->> 'cle' = cr.cle limit 1) end) order by cr.poids desc, cr.cle), '[]')
             from public.critere cr where cr.jure = a.jure)) order by a.jure), '[]')
+      from public.audit a where a.depot_id = d.id and a.statut = 'termine') end,
+    case when c.statut = 'prete' and (c.role_boss = 'joueur' or public.votes_verrouilles(c.id)) then (
+      select coalesce(jsonb_agg(jsonb_build_object('audit', a.id, 'jure', a.jure, 'replique', a.resultat ->> 'replique',
+        'masquee', a.replique_masquee) order by a.jure), '[]')
       from public.audit a where a.depot_id = d.id and a.statut = 'termine') end
   from public.campagne c
   join public.participation p on p.campagne_id = c.id and p.etat = 'inscrit'
@@ -1597,5 +1604,45 @@ begin
   update public.vote_boss v set verrouille_le = now() from public.participation p
   where p.id = v.participation_id and p.campagne_id = p_campagne;
   return now();
+end
+$$;
+
+-- Réglage d'une réplique (story 5.3, SPECS § 6, AD-9) : le Boss masque ou démasque la réplique d'un audit terminé d'un dépôt actif
+-- de sa campagne, en prete seulement (le jury a fini), campagne vivante, compte actif ; le Boss juge doit avoir verrouillé ses
+-- votes (il ne lit les répliques qu'ensuite), le Boss joueur non. Seul audit.replique_masquee change : ni note, ni verdict, ni
+-- régénération. Mêmes verrou et gardes de tête que voter. Rend le nouvel état.
+create function public.regler_replique(p_campagne uuid, p_audit uuid, p_masquee boolean)
+returns boolean
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_c public.campagne%rowtype;
+begin
+  select * into v_c from public.campagne where id = p_campagne and boss_id = auth.uid() for update;
+  if not found then
+    raise exception 'Campagne introuvable.' using errcode = 'CT404';
+  end if;
+  if not public.campagne_vivante(p_campagne) then
+    raise exception 'Cette campagne est bloquée ou échue : les répliques ne changent plus.';
+  end if;
+  if not public.compte_actif() then
+    raise exception 'Ton compte n''est pas actif.';
+  end if;
+  if v_c.statut <> 'prete' then
+    raise exception 'Les répliques se relisent une fois la délibération terminée.';
+  end if;
+  if v_c.role_boss = 'juge' and not public.votes_verrouilles(p_campagne) then
+    raise exception 'Verrouille tes votes avant de relire les répliques.';
+  end if;
+  if p_masquee is null then
+    raise exception 'Réglage refusé : masquée ou non.';
+  end if;
+  update public.audit a set replique_masquee = p_masquee
+  from public.depot d join public.participation p on p.id = d.participation_id
+  where a.id = p_audit and a.statut = 'termine' and d.id = a.depot_id and p.campagne_id = p_campagne and p.etat = 'inscrit';
+  if not found then
+    raise exception 'Réplique introuvable.' using errcode = 'CT404';
+  end if;
+  return p_masquee;
 end
 $$;
