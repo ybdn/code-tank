@@ -32,10 +32,10 @@ insert into public.audit (depot_id, jure, statut, cout_usd) values
 
 -- Droits.
 select is_empty($$
-  select f, r from unnest(array['public.reserver_envoi(uuid)', 'public.fins_a_prevenir()']) f, unnest(array['anon', 'authenticated']) r
+  select f, r from unnest(array['public.reserver_envoi(uuid, text)', 'public.fins_a_prevenir()']) f, unnest(array['anon', 'authenticated']) r
   where has_function_privilege(r, f, 'execute')
 $$, 'anon et authenticated n''exécutent ni reserver_envoi ni fins_a_prevenir');
-select ok(has_function_privilege('service_role', 'public.reserver_envoi(uuid)', 'execute')
+select ok(has_function_privilege('service_role', 'public.reserver_envoi(uuid, text)', 'execute')
   and has_function_privilege('service_role', 'public.fins_a_prevenir()', 'execute'), 'le rôle de service exécute reserver_envoi et fins_a_prevenir');
 select is(has_function_privilege('anon', 'public.progression_deliberation(uuid)', 'execute'), false, 'anon n''exécute pas progression_deliberation');
 select is(has_function_privilege('service_role', 'public.progression_deliberation(uuid)', 'execute'), false, 'le rôle de service n''exécute pas progression_deliberation');

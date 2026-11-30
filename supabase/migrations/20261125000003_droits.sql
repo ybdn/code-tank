@@ -192,8 +192,8 @@ revoke all on function public.effacer_cle_sortie(), public.audits_termines(uuid)
 -- n'importe quel compte poserait la marque d'une autre campagne et l'e-mail serait perdu).
 revoke all on function public.progression_deliberation(uuid) from public, anon, service_role;
 grant execute on function public.progression_deliberation(uuid) to authenticated;
-revoke all on function public.reserver_envoi(uuid), public.fins_a_prevenir() from public, anon, authenticated;
-grant execute on function public.reserver_envoi(uuid), public.fins_a_prevenir() to service_role;
+revoke all on function public.reserver_envoi(uuid, text), public.fins_a_prevenir() from public, anon, authenticated;
+grant execute on function public.reserver_envoi(uuid, text), public.fins_a_prevenir() to service_role;
 
 -- Archive filtrée et alertes (story 5.1, AD-9) : telechargement sans politique, sans droit client ni droit du rôle de service
 -- (écrite par journaliser_telechargement seule, lue par personne depuis le site). journaliser_telechargement et depots_du_boss :
@@ -238,3 +238,9 @@ revoke all on public.mon_entretien, public.rapport from service_role;
 grant select on public.mon_entretien, public.rapport to authenticated;
 revoke all on function public.reserver_resultats(uuid), public.resultats_a_prevenir() from public, anon, authenticated;
 grant execute on function public.reserver_resultats(uuid), public.resultats_a_prevenir() to service_role;
+
+-- Cycle de vie (epic 6, story 6.1) : expiration, rôle de service seul, jamais authenticated (PostgREST les exposerait : n'importe
+-- quel compte ferait expirer une campagne, ou poserait la marque d'un e-mail). reserver_envoi est dans la section précédente, avec
+-- son paramètre de type.
+revoke all on function public.expirations_a_prevenir(), public.expirer_campagne(uuid), public.expirer_echues() from public, anon, authenticated;
+grant execute on function public.expirations_a_prevenir(), public.expirer_campagne(uuid), public.expirer_echues() to service_role;

@@ -4,6 +4,7 @@
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 import { randomBytes, randomInt } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
+import { expect } from 'vitest'
 
 const racine = fileURLToPath(new URL('../..', import.meta.url))
 export const statut = JSON.parse(execFileSync('pnpm', ['exec', 'supabase', 'status', '-o', 'json'], { cwd: racine, stdio: ['ignore', 'pipe', 'ignore'] }).toString())
@@ -76,3 +77,6 @@ export const lireCompte = async (jeton: string) =>
 export async function nettoyer() {
   for (const id of crees.splice(0)) await fetch(`${API}/auth/v1/admin/users/${id}`, { method: 'DELETE', headers: service })
 }
+
+// Compteurs du cycle de vie (epic 6) que le cron ajoute à sa réponse : leur valeur dépend des restes d'autres fichiers de test.
+export const COMPTEURS_CYCLE = { expirees: expect.any(Number), expirations_prevenues: expect.any(Number) }

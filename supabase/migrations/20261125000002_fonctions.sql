@@ -274,7 +274,8 @@ begin
   end if;
   perform public.verifier_reglages(p_titre, p_theme, p_brief, p_langages, p_visibilite, p_role_boss, p_max_participants,
     p_ouverture_inscriptions, p_cloture_depot, p_date_resultats);
-  update public.campagne set statut = 'expiree'
+  -- Son Boss le sait (il en crée une autre) et un brouillon n'a ni participant ni fichier : expiration_prevenue_le évite l'e-mail.
+  update public.campagne set statut = 'expiree', expiration_prevenue_le = now()
   where boss_id = auth.uid() and statut = 'brouillon' and bloquee_le is null and now() > date_resultats;
   -- shortcut: translittération latin-1 seulement (œ, æ, ß, ł, š… deviennent un tiret), passer à unaccent si les titres l'exigent.
   v_base := trim(both '-' from left(trim(both '-' from regexp_replace(
@@ -860,7 +861,8 @@ declare
   c_tokens_sortie constant numeric := 15000; -- par juré, réflexion comprise
 begin
   -- current_user vaut le propriétaire sous security definer : le rôle posé par PostgREST (set local role) se lit dans 'role'.
-  if current_setting('role') <> 'service_role' and not public.est_boss(p_campagne) then
+  if (current_setting('role') <> 'service_role' and not public.est_boss(p_campagne))
+    or exists (select 1 from public.campagne where id = p_campagne and statut = 'expiree') then
     raise exception 'Campagne introuvable.' using errcode = '42501';
   end if;
   -- Avant la clôture, la somme suivie dépôt après dépôt donnerait au Boss la taille du code de chaque concurrent, qu'il ne
@@ -890,7 +892,8 @@ returns numeric
 language plpgsql stable security definer set search_path = ''
 as $$
 begin
-  if current_setting('role') <> 'service_role' and not public.est_boss(p_campagne) then
+  if (current_setting('role') <> 'service_role' and not public.est_boss(p_campagne))
+    or exists (select 1 from public.campagne where id = p_campagne and statut = 'expiree') then
     raise exception 'Campagne introuvable.' using errcode = '42501';
   end if;
   return (select coalesce(sum(a.cout_usd), 0) from public.audit a join public.depot d on d.id = a.depot_id
@@ -1365,7 +1368,7 @@ returns jsonb
 language plpgsql stable security definer set search_path = ''
 as $$
 begin
-  if not public.est_boss(p_campagne) then
+  if not public.est_boss(p_campagne) or exists (select 1 from public.campagne where id = p_campagne and statut = 'expiree') then
     raise exception 'Campagne introuvable.' using errcode = '42501';
   end if;
   return (select jsonb_build_object(
@@ -1379,20 +1382,39 @@ begin
 end
 $$;
 
--- Réservation de l'e-mail « délibération terminée » (AD-12) : pose fin_prevenue_le si la campagne est prete, non bloquée, pas
--- encore prévenue et si son Boss a une adresse, et rend ce qu'il faut à l'envoi (slug, titre, adresse du Boss, lue ici dans
--- auth.users : aucune lecture séparée qui pourrait échouer après la marque) ; null pour tout autre appelant. L'UPDATE ... WHERE
--- ... IS NULL est atomique : de deux constats simultanés, un seul obtient la ligne. Le site n'envoie qu'ensuite (un e-mail perdu
--- plutôt qu'un doublon). Bloquée : rien n'est réservé.
--- shortcut: une campagne débloquée après coup redevient réservable (fins_a_prevenir la relistera) ; à trancher avec la story 7.4.
-create function public.reserver_envoi(p_campagne uuid)
+-- Réservation d'un e-mail du cycle de vie (AD-12) : pose la marque du type demandé et rend ce qu'il faut à l'envoi (adresses lues
+-- ici dans auth.users : aucune lecture séparée qui pourrait échouer après la marque) ; null pour tout autre appelant. L'UPDATE ...
+-- WHERE ... IS NULL est atomique : de deux constats simultanés, un seul obtient la ligne. Le site n'envoie qu'ensuite (un e-mail
+-- perdu plutôt qu'un doublon).
+-- 'fin' (story 4.7) : délibération terminée, fin_prevenue_le ; campagne prete non bloquée dont le Boss a une adresse ;
+--   rend { slug, titre, email }.
+-- 'expiration' (story 6.1) : expiration_prevenue_le ; campagne expiree ; rend { slug, titre, boss, candidats } (adresses, vides si
+--   le compte n'a plus d'adresse : la marque est posée quand même, rien ne reste à réserver) ; candidats = participants inscrits
+--   hors Boss.
+-- shortcut: une campagne débloquée après coup redevient réservable (les listes la relistent) ; à trancher avec la story 7.4.
+create function public.reserver_envoi(p_campagne uuid, p_type text default 'fin')
 returns jsonb
-language sql security definer set search_path = ''
+language plpgsql security definer set search_path = ''
 as $$
-  update public.campagne set fin_prevenue_le = now()
-  where id = p_campagne and statut = 'prete' and fin_prevenue_le is null and bloquee_le is null
-    and exists (select 1 from auth.users u where u.id = boss_id and u.email is not null)
-  returning jsonb_build_object('slug', slug, 'titre', titre, 'email', (select u.email from auth.users u where u.id = boss_id))
+declare
+  v jsonb;
+begin
+  if p_type = 'fin' then
+    update public.campagne set fin_prevenue_le = now()
+    where id = p_campagne and statut = 'prete' and fin_prevenue_le is null and bloquee_le is null
+      and exists (select 1 from auth.users u where u.id = boss_id and u.email is not null)
+    returning jsonb_build_object('slug', slug, 'titre', titre, 'email', (select u.email from auth.users u where u.id = boss_id)) into v;
+  elsif p_type = 'expiration' then
+    update public.campagne c set expiration_prevenue_le = now()
+    where c.id = p_campagne and c.statut = 'expiree' and c.expiration_prevenue_le is null
+    returning jsonb_build_object('slug', c.slug, 'titre', c.titre, 'boss', (select u.email from auth.users u where u.id = c.boss_id),
+      'candidats', (select coalesce(jsonb_agg(u.email), '[]') from public.participation p join auth.users u on u.id = p.compte_id
+        where p.campagne_id = c.id and p.etat = 'inscrit' and p.compte_id <> c.boss_id and u.email is not null)) into v;
+  else
+    raise exception 'Envoi inconnu.';
+  end if;
+  return v;
+end
 $$;
 
 -- Cron : les campagnes prete non bloquées dont le Boss, qui a une adresse, n'est pas prévenu (ids seulement, mêmes conditions que
@@ -1888,4 +1910,79 @@ as $$
     and exists (select 1 from public.participation p where p.campagne_id = c.id and p.etat = 'inscrit' and p.resultat_prevenu_le is null
       and exists (select 1 from public.depot d where d.participation_id = p.id)
       and exists (select 1 from auth.users u where u.id = p.compte_id and u.email is not null))
+$$;
+
+
+-- Cycle de vie : expiration (epic 6, AD-4 (4), AD-11, AD-12) --------------------------------------------------
+-- Rôle de service seul (…_droits.sql). Le cron (story 6.1) appelle les fonctions « échues » et efface du bucket les chemins
+-- qu'elles rendent (AD-11) ; chaque passage traite 50 campagnes au plus, le reste attend le suivant (le cron est quotidien).
+
+-- Cron : les campagnes expirées dont l'e-mail n'est pas réservé (ids seulement, mêmes conditions que reserver_envoi), que le site
+-- réserve une à une ; 50 au plus par passage.
+create function public.expirations_a_prevenir()
+returns setof uuid
+language sql stable security definer set search_path = ''
+as $$
+  select c.id from public.campagne c where c.statut = 'expiree' and c.expiration_prevenue_le is null order by c.date_resultats limit 50
+$$;
+
+-- Expire une campagne non publiée (story 6.1, FR31) : brouillon, ouverte, deliberation ou prete deviennent expiree ; la clé du Boss
+-- est effacée, les audits en vol abandonnés (comme à la clôture), rien n'est publié. Rend les chemins à effacer du bucket (zips
+-- et archives filtrées des dépôts, zips des réceptions) ; null si la campagne n'existe pas ou n'est plus expirable (publiée,
+-- archivée, déjà expirée). Ne regarde pas l'échéance : expirer_echues la choisit, et la suppression du compte d'un Boss (story 6.4)
+-- l'appelle sans attendre. Verrou de la campagne (for update), comme toute écriture sur elle. Les lignes restent : seul le code part.
+-- shortcut: si le cron échoue à effacer un chemin rendu, l'objet reste dans le bucket (la campagne n'est plus listée) ; à revoir
+-- avec objets_abandonnes (story 6.6).
+create function public.expirer_campagne(p_campagne uuid)
+returns text[]
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_statut text;
+begin
+  select statut into v_statut from public.campagne where id = p_campagne for update;
+  if not found or v_statut not in ('brouillon', 'ouverte', 'deliberation', 'prete') then
+    return null;
+  end if;
+  perform public.abandonner_audits(p_campagne);
+  perform public.effacer_cle_boss(p_campagne);
+  update public.campagne set statut = 'expiree' where id = p_campagne;
+  return array(
+    select c from public.depot d join public.participation p on p.id = d.participation_id
+      cross join lateral unnest(public.effacer_archives(d)) c where p.campagne_id = p_campagne
+    union
+    select r.chemin_stockage from public.reception r join public.participation p on p.id = r.participation_id where p.campagne_id = p_campagne);
+end
+$$;
+
+-- Cron (story 6.1) : expire les campagnes non publiées dont date_resultats est passée, bloquées comprises (l'échéance court aussi
+-- pendant un blocage, AD-10). Les lignes sont verrouillées d'un coup (une autre transaction en cours les fait attendre au passage
+-- suivant). Une campagne en erreur ne bloque pas les suivantes. Rend { expirees, echecs, chemins } : rien d'autre.
+create function public.expirer_echues()
+returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_id uuid;
+  v_chemins text[];
+  v_tous text[] := '{}';
+  v_n integer := 0;
+  v_e integer := 0;
+begin
+  for v_id in
+    select id from public.campagne where statut in ('brouillon', 'ouverte', 'deliberation', 'prete') and now() > date_resultats
+    order by date_resultats limit 50 for update skip locked
+  loop
+    begin
+      v_chemins := public.expirer_campagne(v_id);
+      if v_chemins is not null then
+        v_n := v_n + 1;
+        v_tous := v_tous || v_chemins;
+      end if;
+    exception when others then
+      v_e := v_e + 1;
+    end;
+  end loop;
+  return jsonb_build_object('expirees', v_n, 'echecs', v_e, 'chemins', to_jsonb(v_tous));
+end
 $$;

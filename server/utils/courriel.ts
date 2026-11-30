@@ -54,3 +54,15 @@ export function courrielResultats(siteUrl: string, slug: string, titre: string) 
     texte: `Les résultats de la campagne « ${t} » sont publiés. Lis ton entretien avec le jury, ton rapport et le classement :\n${siteUrl.replace(/\/+$/, '')}/campagnes/${slug}/resultat`,
   }
 }
+
+// E-mail « campagne expirée » (story 6.1, AD-12, SPECS § 11) : objet et texte, au Boss ou à un participant. Mêmes précautions que
+// courrielFin. Pas de lien : la campagne n'a plus de page ; le pied de l'e-mail renvoie au site.
+export function courrielExpiration(titre: string, boss: boolean) {
+  const t = titre.replace(/[\r\n\u0085\u2028\u2029]+/g, ' ').trim()
+  return {
+    sujet: `Code Tank — ${t} : la campagne a expiré`,
+    texte: boss
+      ? `Ta campagne « ${t} » a expiré : sa date de résultats est passée sans publication. Rien n'est publié, les archives déposées et ta clé Anthropic, si tu en avais confié une, sont effacées. Tu peux créer une nouvelle campagne quand tu veux.`
+      : `La campagne « ${t} » a expiré sans publier de résultats. Ton archive de code est effacée de Code Tank et rien n'est publié.`,
+  }
+}
