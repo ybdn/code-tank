@@ -17,5 +17,9 @@ export default defineEventHandler(async (event) => {
   const fins = await serverSupabaseServiceRole(event).rpc('fins_a_prevenir')
   if (fins.error) console.error('Liste des fins à prévenir :', fins.error.code)
   const envois = await Promise.all(((fins.data ?? []) as string[]).map((id) => prevenirFin(event, id)))
-  return { ...(data as { cles_cloturees: number; echecs: number }), fins_prevenues: envois.filter(Boolean).length }
+  // Campagnes publiées dont des participants ne sont pas prévenus (story 5.5) : filet si le constat de la route de publication a échoué.
+  const resultats = await serverSupabaseServiceRole(event).rpc('resultats_a_prevenir')
+  if (resultats.error) console.error('Liste des résultats à prévenir :', resultats.error.code)
+  const courriels = await Promise.all(((resultats.data ?? []) as string[]).map((id) => prevenirResultats(event, id)))
+  return { ...(data as { cles_cloturees: number; echecs: number }), fins_prevenues: envois.filter(Boolean).length, resultats_prevenus: courriels.reduce((a, b) => a + b, 0) }
 })

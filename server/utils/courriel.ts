@@ -44,3 +44,13 @@ export function courrielFin(siteUrl: string, slug: string, titre: string) {
     texte: `Le jury a fini de délibérer sur ta campagne « ${t} ». Relis les répliques, puis publie les résultats :\n${siteUrl.replace(/\/+$/, '')}/boss/${slug}`,
   }
 }
+
+// E-mail « résultats publiés » au candidat (story 5.5, AD-12, SPECS § 11) : objet et texte, mêmes précautions que courrielFin.
+// Un seul lien, vers la page de résultats, où se lisent l'entretien et le rapport ; aucun paramètre de pistage.
+export function courrielResultats(siteUrl: string, slug: string, titre: string) {
+  const t = titre.replace(/[\r\n\u0085\u2028\u2029]+/g, ' ').trim()
+  return {
+    sujet: `Code Tank — ${t} : les résultats sont publiés`,
+    texte: `Les résultats de la campagne « ${t} » sont publiés. Lis ton entretien avec le jury, ton rapport et le classement :\n${siteUrl.replace(/\/+$/, '')}/campagnes/${slug}/resultat`,
+  }
+}

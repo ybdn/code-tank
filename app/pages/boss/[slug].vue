@@ -134,6 +134,26 @@ async function terminer() {
   }
 }
 
+// Publication (story 5.5) : en prête, les deux Boss publient ; le Boss juge doit avoir verrouillé ses votes. Irréversible : les candidats
+// lisent alors leur entretien et leur rapport, et le classement s'ouvre. La base revérifie tout ; le site envoie l'e-mail de résultats.
+async function publier() {
+  if (occupe.value || !confirm('Publier les résultats ? Chaque candidat reçoit un e-mail et lit son entretien et son rapport, le classement s\'ouvre. Tu ne pourras plus revenir en arrière.')) return
+  occupe.value = true
+  annonce.value = ''
+  alerte.value = ''
+  try {
+    await $fetch(`/api/boss/${encodeURIComponent(slug)}/publication`, { method: 'POST', body: {} })
+    await refresh()
+    annonce.value = 'Résultats publiés.'
+    await nextTick()
+    titre.value?.focus()
+  } catch (e) {
+    await echec(e)
+  } finally {
+    occupe.value = false
+  }
+}
+
 // Écran « le jury délibère » (story 4.7) : en délibération avec une clé rangée, la page déclenche le jury et lit la progression à
 // l'ouverture et au bouton Actualiser ; le serveur n'appelle le jury qu'une fois par minute au plus par campagne. Sans clé, l'écran
 // de fin et de relance (story 4.6) reste seul. Un refus 409 (campagne passée à prete entre-temps) relit la page.
@@ -578,6 +598,15 @@ async function supprimer() {
         <template v-if="data.statut === 'prete'">
           <h2>La délibération est terminée</h2>
           <p>Le jury a rendu ses audits&nbsp;: il reste à relire les répliques et à publier les résultats.</p>
+          <p v-if="data.role_boss === 'juge' && !votesVerrouilles">Verrouille tes votes avant de publier.</p>
+          <template v-else-if="actif">
+            <p>La publication ne se défait pas&nbsp;: chaque candidat reçoit un e-mail et lit son entretien et son rapport, et le classement s'ouvre.</p>
+            <p class="btns"><button class="btn btn--primary" type="button" :aria-disabled="occupe" @click="publier">Publier les résultats</button></p>
+          </template>
+        </template>
+        <template v-else-if="data.statut === 'publiee'">
+          <h2>Les résultats sont publiés</h2>
+          <p>Publiés le {{ data.publiee_le ? dateParis(data.publiee_le) : '' }}. <NuxtLink :to="`/campagnes/${data.slug}`">Voir le classement public</NuxtLink>.</p>
         </template>
         <template v-else-if="data.statut === 'deliberation' && !data.cle_fin && data.compte_actif && !data.bloquee_le">
           <h2>Terminer la délibération</h2>

@@ -50,9 +50,7 @@ select ('99100000-0000-4000-8000-0000000000d' || x.n)::uuid, j.jure,
 from notes x, (select distinct jure from public.critere) j;
 
 -- Droits : classement en lecture pour authenticated seul ; decision fermée à tous ; enregistrer_decision pour authenticated seul.
-select is_empty($$
-  select r from unnest(array['anon', 'service_role']) r where has_table_privilege(r, 'public.classement', 'select')
-$$, 'classement : ni anon ni le rôle de service ne le lisent');
+select is(has_table_privilege('service_role', 'public.classement', 'select'), false, 'classement : le rôle de service ne le lit pas');
 select ok(has_table_privilege('authenticated', 'public.classement', 'select'), 'classement : authenticated le lit');
 select is((select reloptions from pg_class where oid = 'public.classement'::regclass), array['security_invoker=false'],
   'classement : security_invoker = false (droits du propriétaire, filtre dans la vue)');
@@ -209,7 +207,8 @@ select throws_ok($$select public.enregistrer_decision(current_setting('t.j')::uu
   'CT404', 'Campagne introuvable.', 'admin : ne décide pas');
 reset role;
 set local role anon;
-select throws_ok($$select * from public.classement$$, '42501', null, 'visiteur : ne lit pas classement');
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+select is_empty($$select 1 from public.classement$$, 'visiteur : classement vide avant publication');
 select throws_ok($$select public.enregistrer_decision(gen_random_uuid(), gen_random_uuid(), 'departage', 'Raison')$$,
   '42501', null, 'visiteur : n''exécute pas enregistrer_decision');
 reset role;

@@ -28,17 +28,40 @@ export type CampagneBoss = {
   plafond_usd: number | null; lancements: number; cle_fin: string | null
   // E-mail « délibération terminée » (story 4.7) : posé à l'envoi, null avant.
   fin_prevenue_le: string | null
+  // Publication des résultats (story 5.5) : posée par la base avec le passage à publiee, nulle avant.
+  publiee_le: string | null
   // Dépôts (story 5.1, depots_du_boss) : en délibération ou prête ; alertes et archive pour le Boss juge seul, nulles pour le joueur.
   depots: DepotBoss[]
   // Classement (story 5.4) : en prête, pour le Boss joueur et le Boss juge verrouillé ; vide sinon.
   classement: LigneClassement[]
 }
+// Résultats d'un candidat (story 5.5, vues mon_entretien et rapport, route /api/campagnes/[slug]/resultat) : l'entretien avec le jury,
+// puis le rapport. Une réplique masquée par le Boss est nulle. Les preuves sont des fichier:ligne.
+export type EntretienJure = { jure: string; verdict: 'convaincu' | 'pas_convaincu'; replique: string | null; notes: { cle: string; libelle: string; note: number | null }[] }
+export type Entretien = {
+  campagne_id: string; slug: string; titre: string; participation_id: string; statut: LigneClassement['statut']
+  score_agents: number | null; score: number | null; rang: number | null; decisions: LigneClassement['decisions']
+  note_boss: number | null; commentaire_boss: string | null; demande: string | null; jures: EntretienJure[]
+}
+export type Preuve = { fichier: string; ligne: number; constat: string }
+export type RapportJure = {
+  jure: string; points_forts: string[]; a_ameliorer: string[]
+  criteres: { cle: string; libelle: string; poids: number; note: number | null; justification: string | null; preuves: Preuve[] }[]
+}
+export type Rapport = { campagne_id: string; slug: string; participation_id: string; jures: RapportJure[] }
+export type Resultat = { entretien: Entretien; rapport: Rapport }
+// Une ligne du classement public d'une campagne publiée : rien du Boss juge (ni manipulation, ni vote).
+export type LigneClassementPublique = Pick<LigneClassement, 'participation_id' | 'pseudo' | 'statut' | 'score_agents' | 'score' | 'rang' | 'podium' | 'decisions'>
+  & { notes: { cle: string; libelle: string; note: number | null }[] | null }
+
 // Une ligne de la vue classement : statut classe, echec (audit en échec), non_note ou disqualifie ; score et rang nuls hors classe.
 // manipulation : pour le Boss juge seul. Les décisions portent leur justification (publique).
 export type LigneClassement = {
   participation_id: string; pseudo: string | null; statut: 'classe' | 'echec' | 'non_note' | 'disqualifie'
   score_agents: number | null; score: number | null; rang: number | null; podium: boolean; a_departager: boolean; departage: boolean
   manipulation: boolean | null; decisions: { type: 'departage' | 'disqualification'; justification: string }[]
+  // Note de chaque critère (story 5.5), nulle hors des dépôts classés.
+  notes: { cle: string; libelle: string; note: number | null }[] | null
 }
 // Alertes d'intégrité regroupées par type (depots_du_boss) : nombre de fichiers et cinq exemples au plus.
 export type AlerteIntegrite = { type: string; nb: number; exemples: { fichier: string; ligne?: number }[] }

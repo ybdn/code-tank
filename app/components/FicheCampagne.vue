@@ -8,6 +8,10 @@ type Page = CampagnePublique & { criteres: Critere[]; connecte: boolean; compte_
 const { data, error } = await useFetch<Page>(url)
 if (error.value?.statusCode === 404) throw createError({ statusCode: 404, statusMessage: 'Page introuvable', fatal: true })
 useHead({ title: () => data.value?.titre ?? 'Campagne' })
+// Classement public (story 5.5), lu seulement une fois la campagne publiée ; la base le rend à tous si elle est publique, au Boss et
+// aux inscrits sinon (liste vide pour les autres). Le lien vers ses résultats n'est proposé qu'à l'inscrit.
+const publiee = data.value?.statut === 'publiee'
+const { data: classement } = await useFetch<LigneClassementPublique[]>(`/api/campagnes/${encodeURIComponent(data.value?.slug ?? '')}/classement`, { immediate: publiee, default: () => [] })
 const nomJure = (j: string) => j[0]!.toUpperCase() + j.slice(1)
 
 // Inscription (story 2.3) : la page ne propose que l'action que sinscrire ou se_desinscrire accepteront, sinon une phrase
@@ -128,6 +132,25 @@ async function agir(methode: 'POST' | 'DELETE', fait: string) {
         <p class="etat etat--console">{{ LIBELLE_PHASE[data.phase] }}<template v-if="data.visibilite === 'invitation'"> · sur invitation</template></p>
         <p class="lead">{{ data.theme }}</p>
         <p>Campagne de {{ data.boss_pseudo }}, {{ data.role_boss === 'juge' ? 'qui la juge' : 'qui la joue avec vous' }}.</p>
+
+        <template v-if="data.statut === 'publiee'">
+          <h2>Résultats</h2>
+          <p v-if="data.inscrit"><NuxtLink class="btn btn--primary" :to="`/campagnes/${data.slug}/resultat`">Lire mon entretien et mon rapport</NuxtLink></p>
+          <p v-if="!classement.length">Aucun classement à afficher.</p>
+          <ol v-else class="classement">
+            <li v-for="l in classement" :key="l.participation_id">
+              <h3>{{ l.rang ? `${l.rang}. ` : '' }}{{ l.pseudo ?? 'Compte supprimé' }}{{ l.podium ? ' (podium)' : '' }}</h3>
+              <p v-if="l.statut !== 'classe'"><strong>{{ { echec: 'Audit en échec', non_note: 'Non noté', disqualifie: 'Disqualifié' }[l.statut] }}</strong></p>
+              <p v-if="l.score !== null">Score {{ l.score }}/100 (agents&nbsp;: {{ l.score_agents }}/100)</p>
+              <ul v-if="l.notes">
+                <li v-for="n in l.notes" :key="n.cle">{{ n.libelle }}&nbsp;: {{ n.note }}/10</li>
+              </ul>
+              <ul v-if="l.decisions.length">
+                <li v-for="x in l.decisions" :key="x.type"><strong>{{ x.type === 'departage' ? 'Départagé' : 'Disqualifié' }}</strong>&nbsp;: {{ x.justification }}</li>
+              </ul>
+            </li>
+          </ol>
+        </template>
 
         <h2 ref="titreInscription" tabindex="-1">Inscription</h2>
         <p role="status" aria-live="polite">{{ annonce }}</p>

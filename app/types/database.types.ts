@@ -27,14 +27,14 @@ isOneToOne: false
                   ]
                 },"campagne": {
                   Row: {
-                    "bloquee_le": string | null,"boss_id": string,"brief": string,"cle_fin": string | null,"cloture_depot": string,"cree_le": string,"date_resultats": string,"fin_prevenue_le": string | null,"id": string,"jeton_invitation": string | null,"lancements": number,"langages": (string)[],"max_participants": number,"motif_blocage": string | null,"ouverture_inscriptions": string,"plafond_usd": number | null,"regles_figees_le": string | null,"role_boss": string,"slug": string,"statut": string,"theme": string,"titre": string,"visibilite": string
+                    "bloquee_le": string | null,"boss_id": string,"brief": string,"cle_fin": string | null,"cloture_depot": string,"cree_le": string,"date_resultats": string,"fin_prevenue_le": string | null,"id": string,"jeton_invitation": string | null,"lancements": number,"langages": (string)[],"max_participants": number,"motif_blocage": string | null,"ouverture_inscriptions": string,"plafond_usd": number | null,"publiee_le": string | null,"regles_figees_le": string | null,"role_boss": string,"slug": string,"statut": string,"theme": string,"titre": string,"visibilite": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "bloquee_le"?: string | null,"boss_id": string,"brief": string,"cle_fin"?: string | null,"cloture_depot": string,"cree_le"?: string,"date_resultats": string,"fin_prevenue_le"?: string | null,"id"?: string,"jeton_invitation"?: string | null,"lancements"?: number,"langages": (string)[],"max_participants": number,"motif_blocage"?: string | null,"ouverture_inscriptions": string,"plafond_usd"?: number | null,"regles_figees_le"?: string | null,"role_boss": string,"slug": string,"statut"?: string,"theme": string,"titre": string,"visibilite": string
+                    "bloquee_le"?: string | null,"boss_id": string,"brief": string,"cle_fin"?: string | null,"cloture_depot": string,"cree_le"?: string,"date_resultats": string,"fin_prevenue_le"?: string | null,"id"?: string,"jeton_invitation"?: string | null,"lancements"?: number,"langages": (string)[],"max_participants": number,"motif_blocage"?: string | null,"ouverture_inscriptions": string,"plafond_usd"?: number | null,"publiee_le"?: string | null,"regles_figees_le"?: string | null,"role_boss": string,"slug": string,"statut"?: string,"theme": string,"titre": string,"visibilite": string
                   }
                   Update: {
-                    "bloquee_le"?: string | null,"boss_id"?: string,"brief"?: string,"cle_fin"?: string | null,"cloture_depot"?: string,"cree_le"?: string,"date_resultats"?: string,"fin_prevenue_le"?: string | null,"id"?: string,"jeton_invitation"?: string | null,"lancements"?: number,"langages"?: (string)[],"max_participants"?: number,"motif_blocage"?: string | null,"ouverture_inscriptions"?: string,"plafond_usd"?: number | null,"regles_figees_le"?: string | null,"role_boss"?: string,"slug"?: string,"statut"?: string,"theme"?: string,"titre"?: string,"visibilite"?: string
+                    "bloquee_le"?: string | null,"boss_id"?: string,"brief"?: string,"cle_fin"?: string | null,"cloture_depot"?: string,"cree_le"?: string,"date_resultats"?: string,"fin_prevenue_le"?: string | null,"id"?: string,"jeton_invitation"?: string | null,"lancements"?: number,"langages"?: (string)[],"max_participants"?: number,"motif_blocage"?: string | null,"ouverture_inscriptions"?: string,"plafond_usd"?: number | null,"publiee_le"?: string | null,"regles_figees_le"?: string | null,"role_boss"?: string,"slug"?: string,"statut"?: string,"theme"?: string,"titre"?: string,"visibilite"?: string
                   }
                   Relationships: [
                     {
@@ -173,14 +173,14 @@ isOneToOne: false
                   ]
                 },"participation": {
                   Row: {
-                    "campagne_id": string,"compte_id": string | null,"connaissance_envoi_le": string,"etat": string,"id": string,"inscrit_le": string,"retire_le": string | null
+                    "campagne_id": string,"compte_id": string | null,"connaissance_envoi_le": string,"etat": string,"id": string,"inscrit_le": string,"resultat_prevenu_le": string | null,"retire_le": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "campagne_id": string,"compte_id"?: string | null,"connaissance_envoi_le": string,"etat"?: string,"id"?: string,"inscrit_le"?: string,"retire_le"?: string | null
+                    "campagne_id": string,"compte_id"?: string | null,"connaissance_envoi_le": string,"etat"?: string,"id"?: string,"inscrit_le"?: string,"resultat_prevenu_le"?: string | null,"retire_le"?: string | null
                   }
                   Update: {
-                    "campagne_id"?: string,"compte_id"?: string | null,"connaissance_envoi_le"?: string,"etat"?: string,"id"?: string,"inscrit_le"?: string,"retire_le"?: string | null
+                    "campagne_id"?: string,"compte_id"?: string | null,"connaissance_envoi_le"?: string,"etat"?: string,"id"?: string,"inscrit_le"?: string,"resultat_prevenu_le"?: string | null,"retire_le"?: string | null
                   }
                   Relationships: [
                     {
@@ -326,7 +326,23 @@ isOneToOne: true
           Views: {
             "classement": {
                   Row: {
-                    "a_departager": boolean | null,"campagne_id": string | null,"decisions": Json | null,"departage": boolean | null,"manipulation": boolean | null,"participation_id": string | null,"podium": boolean | null,"pseudo": string | null,"rang": number | null,"score": number | null,"score_agents": number | null,"statut": string | null
+                    "a_departager": boolean | null,"campagne_id": string | null,"decisions": Json | null,"departage": boolean | null,"manipulation": boolean | null,"notes": Json | null,"participation_id": string | null,"podium": boolean | null,"pseudo": string | null,"rang": number | null,"score": number | null,"score_agents": number | null,"slug": string | null,"statut": string | null
+                  }
+                  ComputedFields: never
+                  Relationships: [
+                    
+                  ]
+                },"mon_entretien": {
+                  Row: {
+                    "campagne_id": string | null,"commentaire_boss": string | null,"decisions": Json | null,"demande": string | null,"jures": Json | null,"note_boss": number | null,"participation_id": string | null,"rang": number | null,"score": number | null,"score_agents": number | null,"slug": string | null,"statut": string | null,"titre": string | null
+                  }
+                  ComputedFields: never
+                  Relationships: [
+                    
+                  ]
+                },"rapport": {
+                  Row: {
+                    "campagne_id": string | null,"jures": Json | null,"participation_id": string | null,"slug": string | null
                   }
                   ComputedFields: never
                   Relationships: [
@@ -492,6 +508,9 @@ isOneToOne: false
 "refuser_reception":
 { Args: { "p_motifs": Json,"p_reception": string }; Returns: string
                            },
+"publier_campagne":
+{ Args: { "p_campagne": string }; Returns: string
+                           },
 "regenerer_invitation":
 { Args: { "p_campagne": string }; Returns: string
                            },
@@ -506,6 +525,12 @@ isOneToOne: false
                            },
 "reserver_envoi":
 { Args: { "p_campagne": string }; Returns: Json
+                           },
+"reserver_resultats":
+{ Args: { "p_campagne": string }; Returns: Json
+                           },
+"resultats_a_prevenir":
+{ Args: Record<PropertyKey, never>; Returns: string[]
                            },
 "retirer_depot":
 { Args: { "p_campagne": string }; Returns: (string)[]

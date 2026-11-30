@@ -217,12 +217,24 @@ revoke all on function public.depot_note(uuid), public.votes_verrouilles(uuid) f
 revoke all on function public.regler_replique(uuid, uuid, boolean) from public, anon, service_role;
 grant execute on function public.regler_replique(uuid, uuid, boolean) to authenticated;
 -- Classement et décisions (story 5.4) : decision sans politique ni droit client ni droit du rôle de service (écrite par
--- enregistrer_decision seule, lue par la vue). classement : lecture pour authenticated, qui ne voit que sa campagne (Boss, prete,
--- votes verrouillés du juge : filtre dans la vue, security_invoker = false) ; rien pour anon ni le rôle de service. enregistrer_decision :
+-- enregistrer_decision seule, lue par la vue). classement : lecture pour anon et authenticated, qui ne voient que ce que la vue leur
+-- ouvre (filtre dans la vue, security_invoker = false : le Boss en prete, votes verrouillés du juge ; tous après publication d'une
+-- campagne publique, les inscrits et le Boss d'une campagne sur invitation) ; rien pour le rôle de service. enregistrer_decision :
 -- authenticated seul, gardes dans la fonction.
 alter table public.decision enable row level security;
 revoke all on public.decision from service_role;
 revoke all on public.classement from service_role;
-grant select on public.classement to authenticated;
+grant select on public.classement to anon, authenticated;
 revoke all on function public.enregistrer_decision(uuid, uuid, text, text) from public, anon, service_role;
 grant execute on function public.enregistrer_decision(uuid, uuid, text, text) to authenticated;
+-- Publication et résultats (story 5.5) : publier_campagne, authenticated seul (gardes dans la fonction : Boss, vivante, compte
+-- actif, prete, votes verrouillés du juge). mon_entretien et rapport : lecture pour authenticated seul, la vue ne rendant au lecteur
+-- que ses propres participations (jamais un Boss ni un autre candidat) ; rien pour anon ni le rôle de service. reserver_resultats
+-- et resultats_a_prevenir : rôle de service seul, jamais authenticated (PostgREST les exposerait : n'importe quel compte poserait
+-- la marque d'une campagne et les e-mails seraient perdus).
+revoke all on function public.publier_campagne(uuid) from public, anon, service_role;
+grant execute on function public.publier_campagne(uuid) to authenticated;
+revoke all on public.mon_entretien, public.rapport from service_role;
+grant select on public.mon_entretien, public.rapport to authenticated;
+revoke all on function public.reserver_resultats(uuid), public.resultats_a_prevenir() from public, anon, authenticated;
+grant execute on function public.reserver_resultats(uuid), public.resultats_a_prevenir() to service_role;
