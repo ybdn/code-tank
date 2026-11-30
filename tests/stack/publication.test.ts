@@ -136,6 +136,8 @@ beforeAll(async () => {
   ;[bossJuge, bossJoueur, c1, c2] = [await membre(), await membre(), await membre(), await membre()]
   juge = await campagne(bossJuge, 'juge', [c1, c2])
   joueur = await campagne(bossJoueur, 'joueur', [c1])
+  // Fin de délibération déjà annoncée aux Boss : le cron n'enverrait que ce courriel-là, qui n'est pas l'objet de ce test.
+  sql('update public.campagne set fin_prevenue_le = now() where fin_prevenue_le is null')
   sql(`insert into public.vote_boss (participation_id, note, commentaire) values ('${juge.participations[0]}', 4, 'COMMENTAIRE-BOSS'), ('${juge.participations[1]}', 9, null)`)
 })
 
