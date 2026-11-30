@@ -11,7 +11,9 @@ useHead({ title: () => data.value?.titre ?? 'Campagne' })
 // Classement public (story 5.5), lu seulement une fois la campagne publiée ; la base le rend à tous si elle est publique, au Boss et
 // aux inscrits sinon (liste vide pour les autres). Le lien vers ses résultats n'est proposé qu'à l'inscrit.
 const publiee = data.value?.statut === 'publiee'
-const { data: classement } = await useFetch<LigneClassementPublique[]>(`/api/campagnes/${encodeURIComponent(data.value?.slug ?? '')}/classement`, { immediate: publiee, default: () => [] })
+const { data: classement, refresh: lireClassement } = await useFetch<LigneClassementPublique[]>(`/api/campagnes/${encodeURIComponent(data.value?.slug ?? '')}/classement`, { immediate: publiee, default: () => [] })
+// Page ouverte avant la publication : le classement est lu quand actualiser() reçoit le statut publiee.
+watch(() => data.value?.statut, (s) => { if (s === 'publiee' && !publiee) lireClassement() })
 const nomJure = (j: string) => j[0]!.toUpperCase() + j.slice(1)
 
 // Inscription (story 2.3) : la page ne propose que l'action que sinscrire ou se_desinscrire accepteront, sinon une phrase

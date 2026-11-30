@@ -138,7 +138,7 @@ pnpm build
   `campagne_phase` : seul le Boss de la campagne la lit, en `prete`, et le Boss juge après le verrouillage de ses votes (vote à
   l'aveugle de la story 5.2 intact) ; après publication (story 5.5), tous, visiteur compris, si la campagne est publique, le Boss et
   les inscrits seuls si elle est sur invitation. `manipulation` est réservée au Boss juge en `prete` (nulle ensuite, la vue étant
-  publique) ; `notes` porte la note de chaque critère d'un dépôt classé. `GET /api/boss/[slug]` porte `classement` (vide hors
+  publique) ; `notes` porte la note de chaque critère d'un dépôt classé (nulle pour le Boss joueur en `prete` : AD-9). `GET /api/boss/[slug]` porte `classement` (vide hors
   `prete` et `publiee`, ou avant verrouillage).
   `POST /api/boss/[slug]/decisions` (corps `{ participation, type: departage | disqualification, justification }`) : Boss (**404**),
   JSON (**415**), textes (**400**), forme uuid (**404**), puis `enregistrer_decision` (JWT du Boss) : Boss joueur, étape autre que

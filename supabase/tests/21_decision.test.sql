@@ -7,7 +7,7 @@
 -- L : d8 de C1 (80).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(57);
+select plan(58);
 
 insert into auth.users (id, email)
 select ('99100000-0000-4000-8000-0000000000' || h)::uuid, h || '@example.org'
@@ -202,6 +202,7 @@ select results_eq($$select participation_id, score_agents, score, rang, podium, 
   $$values ('99100000-0000-4000-8000-0000000000f6'::uuid, 80.0, 80.0, 1::bigint, false, null::boolean),
     ('99100000-0000-4000-8000-0000000000f7'::uuid, 60.0, 60.0, 2::bigint, false, null)$$,
   'Boss joueur : score final = score des agents, pas de podium à deux classés, pas de manipulation');
+select is((select count(*) from public.classement where notes is not null), 0::bigint, 'Boss joueur en prete : notes par critère nulles (AD-9)');
 select throws_ok($$select public.enregistrer_decision(current_setting('t.k')::uuid, '99100000-0000-4000-8000-0000000000f6', 'departage', 'Raison')$$,
   'P0001', 'Seul le Boss juge décide.', 'Boss joueur : ne décide rien');
 reset role;

@@ -339,6 +339,7 @@ const LIBELLE_STATUT: Record<string, string> = { echec: 'audit en échec', non_n
 const justifications = reactive<Record<string, string>>({})
 const annonceDecision = ref('')
 const decisionEnCours = ref('')
+const titreClassement = useTemplateRef<HTMLElement>('titreClassement')
 async function decider(l: LigneClassement, type: 'departage' | 'disqualification') {
   const cle = `${l.participation_id}-${type}`
   if (decisionEnCours.value) return
@@ -350,6 +351,9 @@ async function decider(l: LigneClassement, type: 'departage' | 'disqualification
     await $fetch(`/api/boss/${encodeURIComponent(slug)}/decisions`, { method: 'POST', body: { participation: l.participation_id, type, justification: envoyee } })
     justifications[cle] = ''
     await relire()
+    // Le formulaire a disparu : le focus passe au titre du classement, l'annonce est lue par la zone role="status".
+    await nextTick()
+    titreClassement.value?.focus()
     annonceDecision.value = `${type === 'departage' ? 'Départage' : 'Disqualification'} de ${l.pseudo ?? 'compte supprimé'} enregistré.`
   } catch (e) {
     if ((e as { statusCode?: number }).statusCode === 404) await relire()
@@ -563,7 +567,7 @@ async function supprimer() {
           <p role="status" aria-live="polite">{{ annonceReplique }}</p>
         </template>
         <template v-if="classement.length">
-          <h2>Classement</h2>
+          <h2 ref="titreClassement" tabindex="-1">Classement</h2>
           <p>Score final&nbsp;: {{ data.role_boss === 'juge' ? 'deux tiers du score des agents, un tiers ta note multipliée par 10' : 'le score des agents' }}. Ex æquo&nbsp;: rang partagé{{ data.role_boss === 'juge' ? ', sauf départage' : '' }}. Pas de podium sous trois dépôts classés.</p>
           <ol class="classement">
             <li v-for="l in classement" :key="l.participation_id">
