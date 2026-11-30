@@ -1651,7 +1651,7 @@ $$;
 -- un dépôt actif. statut : classe, echec (un audit en échec : ni score ni rang), non_note (jury pas fini, dépôt trop gros ou vote
 -- manquant), disqualifie (une décision : déduit du classement, plus de rang). Score des agents = Σ poids × note / 10 sur critere (la
 -- note du critère calculé vient de depot.note_outillage) ; score final = agents (Boss joueur) ou agents × 2/3 + note du Boss × 10 × 1/3
--- (Boss juge ; le tiers est la constante 1/3 ci-dessous), arrondi à 0,1. rang : partagé à égalité, le départage passe devant. podium :
+-- (Boss juge ; le tiers est la constante 1/3 ci-dessous), arrondi à 0,1. rang : partagé à égalité, le départage passe devant (le premier départagé d'abord : l'ordre des décisions du Boss compte). podium :
 -- rang 1 à 3 avec trois dépôts classés au moins. a_departager : égalité de score avec un autre dépôt classé, sans départage déjà.
 -- notes (story 5.5) : la note de chaque critère d'un dépôt classé ({ cle, libelle, note }, du plus lourd au plus léger), nulle sinon.
 -- manipulation : alerte du scan ou manipulation_detectee d'un audit terminé, pour le Boss juge seul et en prete seulement (ce qui
@@ -1675,6 +1675,7 @@ with base as (
       from public.critere cr) as agents,
     exists (select 1 from public.decision x where x.participation_id = p.id and x.type = 'disqualification') as disqualifie,
     exists (select 1 from public.decision x where x.participation_id = p.id and x.type = 'departage') as departage,
+    (select x.decide_le from public.decision x where x.participation_id = p.id and x.type = 'departage') as departage_le,
     (select coalesce(jsonb_agg(jsonb_build_object('type', x.type, 'justification', x.justification) order by x.decide_le, x.type), '[]')
       from public.decision x where x.participation_id = p.id) as decisions,
     case when c.role_boss = 'juge' and c.statut = 'prete' then d.alerte_manipulation or exists (select 1 from public.audit a
@@ -1695,7 +1696,7 @@ with base as (
   from base b
 ), rangs as (
   select k.*,
-    case when k.en_lice then rank() over (partition by k.campagne_id, k.en_lice order by k.score desc, k.departage desc) end as rang,
+    case when k.en_lice then rank() over (partition by k.campagne_id, k.en_lice order by k.score desc, k.departage_le asc nulls last) end as rang,
     count(*) filter (where k.en_lice) over (partition by k.campagne_id) as nb_classes,
     k.en_lice and not k.departage
       and count(*) filter (where not k.departage) over (partition by k.campagne_id, k.en_lice, k.score) > 1 as a_departager

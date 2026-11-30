@@ -7,20 +7,20 @@
 -- L : d8 de C1 (80).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(53);
+select plan(57);
 
 insert into auth.users (id, email)
 select ('99100000-0000-4000-8000-0000000000' || h)::uuid, h || '@example.org'
-from unnest(array['b1', 'b2', 'b3', 'c1', 'c2', 'c3', 'c4', 'aa', 'ad']) h;
+from unnest(array['b1', 'b2', 'b3', 'b4', 'c1', 'c2', 'c3', 'c4', 'aa', 'ad']) h;
 insert into public.compte (id, github_id, pseudo, charte_acceptee_le, version_charte, majeur_declare_le, etat)
 select ('99100000-0000-4000-8000-0000000000' || h)::uuid, '991' || h, 'deci_' || h, now(), '2026-11-25', now(), 'actif'
-from unnest(array['b1', 'b2', 'b3', 'c1', 'c2', 'c3', 'c4', 'aa', 'ad']) h;
+from unnest(array['b1', 'b2', 'b3', 'b4', 'c1', 'c2', 'c3', 'c4', 'aa', 'ad']) h;
 update public.compte set role = 'admin' where id = '99100000-0000-4000-8000-0000000000ad';
 insert into public.campagne (slug, boss_id, titre, theme, brief, langages, visibilite, role_boss, max_participants,
   ouverture_inscriptions, cloture_depot, date_resultats)
 select s, ('99100000-0000-4000-8000-0000000000' || b)::uuid, 'Titre ' || s, 'Thème', 'Brief', array['Go'], 'publique', r, 10,
   now() - interval '2 days', now() - interval '1 day', now() + interval '5 days'
-from (values ('decij', 'b1', 'juge'), ('decik', 'b2', 'joueur'), ('decil', 'b3', 'juge')) v(s, b, r);
+from (values ('decij', 'b1', 'juge'), ('decik', 'b2', 'joueur'), ('decil', 'b3', 'juge'), ('decim', 'b4', 'juge')) v(s, b, r);
 update public.campagne set statut = 'ouverte' where slug like 'deci%';
 select set_config('t.' || substr(slug, 5), id::text, true) from public.campagne where slug like 'deci%';
 
@@ -29,6 +29,25 @@ select ('99100000-0000-4000-8000-0000000000f' || n)::uuid, current_setting('t.' 
   ('99100000-0000-4000-8000-0000000000' || h)::uuid, now()
 from (values (1, 'j', 'c1'), (2, 'j', 'c2'), (3, 'j', 'c3'), (4, 'j', 'c4'), (5, 'j', 'aa'), (6, 'k', 'c1'), (7, 'k', 'c2'),
   (8, 'l', 'c1')) v(n, c, h);
+-- M : trois dépôts à égalité (agents 70, Boss 5) de C1, C2 et C3, votes verrouillés.
+insert into public.participation (id, campagne_id, compte_id, connaissance_envoi_le)
+select ('99100000-0000-4000-8000-0000000000f' || n)::uuid, current_setting('t.m')::uuid, ('99100000-0000-4000-8000-0000000000' || h)::uuid, now()
+from (values ('9', 'c1'), ('a', 'c2'), ('b', 'c3')) v(n, h);
+insert into public.depot (id, participation_id, chemin_stockage, sha256, nb_fichiers, nb_tokens_estime, note_outillage, presentation, droit_declare_le)
+select ('99100000-0000-4000-8000-0000000000d' || n)::uuid, ('99100000-0000-4000-8000-0000000000f' || n)::uuid,
+  'aaaaaaaa-0000-4000-8000-00000000000' || n || '/bbbbbbbb-0000-4000-8000-000000000000/cccccccc-0000-4000-8000-000000000000.zip',
+  repeat('a', 64), 1, 100, 7, 'Présentation', now()
+from unnest(array['9', 'a', 'b']) n;
+insert into public.audit (depot_id, jure, statut, resultat)
+select ('99100000-0000-4000-8000-0000000000d' || n)::uuid, j.jure, 'termine', jsonb_build_object(
+  'criteres', (select jsonb_agg(jsonb_build_object('cle', cle, 'note', 7, 'justification', 'Justification', 'preuves', '[]'::jsonb))
+    from public.critere where jure = j.jure and not calcule),
+  'points_forts', '[]'::jsonb, 'a_ameliorer', '[]'::jsonb,
+  'manipulation_detectee', jsonb_build_object('detectee', false, 'preuves', '[]'::jsonb), 'verdict', 'convaincu', 'replique', 'Réplique')
+from unnest(array['9', 'a', 'b']) n, (select distinct jure from public.critere) j;
+insert into public.vote_boss (participation_id, note, verrouille_le)
+select ('99100000-0000-4000-8000-0000000000f' || n)::uuid, 5, now() from unnest(array['9', 'a', 'b']) n;
+
 -- Note de chaque dépôt, la même à tous les critères, outillage compris : 8 donne 80, 7 donne 70.
 create temp table notes (n integer, note integer);
 insert into notes values (1, 8), (2, 7), (3, 7), (4, 7), (6, 8), (7, 6), (8, 8);
@@ -193,6 +212,29 @@ select set_config('request.jwt.claims', '{"sub":"99100000-0000-4000-8000-0000000
 select is_empty($$select 1 from public.classement$$, 'autre Boss juge non verrouillé : classement vide');
 select throws_ok($$select public.enregistrer_decision(current_setting('t.l')::uuid, '99100000-0000-4000-8000-0000000000f8', 'departage', 'Raison')$$,
   'P0001', 'Verrouille tes votes avant de décider.', 'autre Boss juge non verrouillé : pas de décision');
+reset role;
+
+-- Boss juge M, trois ex æquo : départage de A puis de B (décisions à des instants distincts) → rangs 1, 2, 3.
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"99100000-0000-4000-8000-0000000000b4","role":"authenticated"}', true);
+select results_eq($$select participation_id, rang, a_departager from public.classement order by participation_id$$,
+  $$values ('99100000-0000-4000-8000-0000000000f9'::uuid, 1::bigint, true), ('99100000-0000-4000-8000-0000000000fa'::uuid, 1, true),
+    ('99100000-0000-4000-8000-0000000000fb'::uuid, 1, true)$$, 'trois ex æquo : rang 1 partagé, tous à départager');
+select is(public.enregistrer_decision(current_setting('t.m')::uuid, '99100000-0000-4000-8000-0000000000f9', 'departage', 'A d''abord.') ->> 'type',
+  'departage', 'départage de A');
+reset role;
+update public.decision set decide_le = now() - interval '2 minutes' where participation_id = '99100000-0000-4000-8000-0000000000f9';
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"99100000-0000-4000-8000-0000000000b4","role":"authenticated"}', true);
+select is(public.enregistrer_decision(current_setting('t.m')::uuid, '99100000-0000-4000-8000-0000000000fa', 'departage', 'Puis B.') ->> 'type',
+  'departage', 'départage de B');
+reset role;
+update public.decision set decide_le = now() - interval '1 minute' where participation_id = '99100000-0000-4000-8000-0000000000fa';
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"99100000-0000-4000-8000-0000000000b4","role":"authenticated"}', true);
+select results_eq($$select participation_id, rang, a_departager, podium from public.classement order by participation_id$$,
+  $$values ('99100000-0000-4000-8000-0000000000f9'::uuid, 1::bigint, false, true), ('99100000-0000-4000-8000-0000000000fa'::uuid, 2, false, true),
+    ('99100000-0000-4000-8000-0000000000fb'::uuid, 3, false, true)$$, 'l''ordre des départages compte : rangs 1, 2, 3');
 reset role;
 
 -- Candidat, autre compte, admin : rien ; visiteur et rôle de service : refus.
