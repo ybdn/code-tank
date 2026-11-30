@@ -203,3 +203,12 @@ alter table public.telechargement enable row level security;
 revoke all on public.telechargement from service_role;
 revoke all on function public.journaliser_telechargement(uuid, uuid), public.depots_du_boss(uuid) from public, anon, service_role;
 grant execute on function public.journaliser_telechargement(uuid, uuid), public.depots_du_boss(uuid) to authenticated;
+-- Votes du Boss juge (story 5.2, AD-9) : vote_boss sans politique, sans droit client ni droit du rôle de service (écrite par voter
+-- et verrouiller_votes seules, lue par depots_du_boss). voter et verrouiller_votes : authenticated seul ; leurs gardes vivent dans
+-- les fonctions (Boss juge, compte actif, étape, campagne vivante, dépôt de la campagne, verrouillage) : un appel direct par
+-- /rest/v1/rpc ne contourne rien. depot_note et votes_verrouilles, internes, ne sont exécutables par aucun rôle.
+alter table public.vote_boss enable row level security;
+revoke all on public.vote_boss from service_role;
+revoke all on function public.voter(uuid, uuid, integer, text), public.verrouiller_votes(uuid) from public, anon, service_role;
+grant execute on function public.voter(uuid, uuid, integer, text), public.verrouiller_votes(uuid) to authenticated;
+revoke all on function public.depot_note(uuid), public.votes_verrouilles(uuid) from public, anon, authenticated, service_role;

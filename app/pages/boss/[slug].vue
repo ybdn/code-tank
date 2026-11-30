@@ -151,7 +151,12 @@ const ANNONCES_JURY: Record<string, string> = {
 // Campagne passée à prete : pas d'erreur, l'écran « terminée » remplace le bouton ; l'annonce est lue et le focus revient au titre.
 // Relecture de la campagne après une actualisation : un échec garde l'écran affiché (refresh() remettrait data à vide et
 // afficherait l'erreur pleine page pour une simple coupure).
-const relire = () => $fetch<CampagneBoss>(`/api/boss/${encodeURIComponent(slug)}`).then((c) => { data.value = c }, () => {})
+// Une lecture partie avant un vote enregistré ne réaffiche pas l'ancienne note : votesEnregistres change, sa réponse est ignorée.
+let votesEnregistres = 0
+const relire = () => {
+  const avant = votesEnregistres
+  return $fetch<CampagneBoss>(`/api/boss/${encodeURIComponent(slug)}`).then((c) => { if (avant === votesEnregistres) data.value = c }, () => {})
+}
 function finAnnoncee() {
   if (data.value?.statut !== 'prete') return false
   alerte.value = ''
@@ -214,6 +219,73 @@ async function telecharger(depot: string, pseudo: string) {
     await echec(e)
   } finally {
     telechargement.value = ''
+  }
+}
+
+// Votes du Boss juge (story 5.2, AD-9) : en délibération ou prête, il note chaque dépôt sur 10 sans voir les notes des agents ;
+// une fois la délibération terminée, il verrouille ses votes et lit alors notes, verdicts et répliques du jury. La base revérifie tout.
+const votesVerrouilles = computed(() => depotsJuge.value.some((d) => d.votes_verrouilles))
+// Dépôts notés par le jury sans vote : verrouiller_votes les refuse.
+const votesManquants = computed(() => depotsJuge.value.filter((d) => d.note_jury && d.note_boss === null).length)
+// verrouiller_votes exige aussi un vote au moins : sans dépôt noté, le vote sur un dépôt sans score n'est plus facultatif.
+const unDepotNote = computed(() => depotsJuge.value.some((d) => d.note_jury))
+const aucunVote = computed(() => depotsJuge.value.every((d) => d.note_boss === null))
+// Agents dans l'ordre de l'accueil (Sudo, Refacto, Lint, Pitch), celui de NOM_JURE ; la base les rend par ordre alphabétique.
+const ORDRE_JURES = Object.keys(NOM_JURE)
+const juryOrdonne = (jury: AuditJury[]) => [...jury].sort((a, b) => ORDRE_JURES.indexOf(a.jure) - ORDRE_JURES.indexOf(b.jure))
+// Saisies par participation, remplies des votes rangés à la première lecture ; une relecture n'écrase pas une saisie en cours.
+const saisies = ref<Record<string, { note: string | number; commentaire: string }>>({})
+watch(depotsJuge, (liste) => {
+  for (const d of liste) saisies.value[d.participation_id] ??= { note: d.note_boss ?? '', commentaire: d.commentaire_boss ?? '' }
+}, { immediate: true })
+const vote = ref('')
+const annonceVote = ref('')
+async function voter(d: DepotBoss) {
+  // aria-disabled plutôt que disabled : le bouton garde le focus pendant l'appel.
+  if (vote.value) {
+    annonceVote.value = 'Enregistrement en cours…'
+    return
+  }
+  const saisie = saisies.value[d.participation_id]!
+  const envoye = saisie.commentaire
+  vote.value = d.participation_id
+  annonceVote.value = ''
+  alerte.value = ''
+  try {
+    const r = await $fetch<{ note: number; commentaire: string | null }>(`/api/boss/${encodeURIComponent(slug)}/votes/${d.participation_id}`, {
+      method: 'PUT', body: { note: saisie.note === '' ? null : Number(saisie.note), commentaire: envoye },
+    })
+    // data de useFetch n'est pas profonde (Nuxt 4) : modifier d ne redessinerait rien, data.value est remplacée.
+    votesEnregistres++
+    if (data.value) data.value = { ...data.value, depots: data.value.depots.map((x) => x.participation_id === d.participation_id ? { ...x, note_boss: r.note, commentaire_boss: r.commentaire } : x) }
+    // Un commentaire retapé pendant l'envoi reste tel quel ; sinon, il prend la forme rangée (espaces de bord retirés).
+    if (saisie.commentaire === envoye) saisie.commentaire = r.commentaire ?? ''
+    annonceVote.value = `Vote enregistré : ${d.pseudo ?? 'compte supprimé'}, ${r.note}/10.`
+  } catch (e) {
+    // 404 : la campagne a pu changer (étape, compte, dépôt) ; la page se relit pour ne plus proposer le formulaire.
+    if ((e as { statusCode?: number }).statusCode === 404) await relire()
+    await echec(e)
+  } finally {
+    vote.value = ''
+  }
+}
+async function verrouiller() {
+  if (occupe.value || !confirm('Verrouiller tes votes ? Ils ne changeront plus.')) return
+  occupe.value = true
+  annonce.value = ''
+  annonceVote.value = ''
+  alerte.value = ''
+  try {
+    await $fetch(`/api/boss/${encodeURIComponent(slug)}/votes/verrouillage`, { method: 'POST', body: {} })
+    await refresh()
+    annonce.value = 'Votes verrouillés. Les notes, verdicts et répliques du jury sont lisibles sous chaque dépôt.'
+    // Le bloc a disparu : le focus revient au titre, l'annonce est lue par la zone role="status".
+    await nextTick()
+    titre.value?.focus()
+  } catch (e) {
+    await echec(e)
+  } finally {
+    occupe.value = false
   }
 }
 
@@ -337,8 +409,9 @@ async function supprimer() {
           </template>
         </template>
         <template v-if="depotsJuge.length">
-          <h2>Les dépôts à lire</h2>
+          <h2>Les dépôts à lire et à noter</h2>
           <p>Lis le code avant de voter. Chaque téléchargement est noté&nbsp;: qui, quoi, quand.</p>
+          <p v-if="!votesVerrouilles">Tu notes chaque dépôt sur 10 sans voir les notes des agents. Une fois la délibération terminée, tu verrouilles tes votes&nbsp;: ils ne changent plus, et tu lis alors les notes, verdicts et répliques du jury.</p>
           <ul>
             <li v-for="d in depotsJuge" :key="d.depot_id">
               <h3 :id="`depot-${d.depot_id}`">{{ d.pseudo ?? 'Compte supprimé' }}</h3>
@@ -356,9 +429,52 @@ async function supprimer() {
                 <button class="btn" type="button" :aria-disabled="!!telechargement" :aria-describedby="`depot-${d.depot_id} avertissement-${d.depot_id}`" @click="telecharger(d.depot_id, d.pseudo ?? 'compte supprimé')">Télécharger l'archive filtrée</button>
                 <strong :id="`avertissement-${d.depot_id}`">N'exécute jamais ce code.</strong>
               </p>
+              <h4>Ton vote</h4>
+              <template v-if="d.votes_verrouilles || !actif">
+                <p v-if="d.note_boss === null">Aucun vote{{ d.note_jury === false && data.statut === 'prete' ? '\u00a0: le jury n\'a pas noté ce dépôt.' : '.' }}</p>
+                <template v-else>
+                  <p><strong>{{ d.note_boss }}/10</strong>{{ d.votes_verrouilles ? ', verrouillé.' : '.' }}</p>
+                  <p v-if="d.commentaire_boss" class="commentaire">{{ d.commentaire_boss }}</p>
+                </template>
+                <p v-if="!d.votes_verrouilles">Le vote ne se modifie plus&nbsp;: {{ !data.compte_actif ? 'ton compte n\'est pas actif.' : data.bloquee_le ? 'la campagne est bloquée.' : 'la date des résultats est passée.' }}</p>
+              </template>
+              <form v-else-if="saisies[d.participation_id]" class="form form--vote" @submit.prevent="voter(d)">
+                <div class="champ">
+                  <label :for="`note-${d.participation_id}`">Note sur 10</label>
+                  <input :id="`note-${d.participation_id}`" v-model="saisies[d.participation_id]!.note" type="number" min="0" max="10" step="1" required inputmode="numeric" :aria-describedby="`aide-note-${d.participation_id} depot-${d.depot_id}`">
+                  <p :id="`aide-note-${d.participation_id}`" class="champ__aide">{{ d.note_boss === null ? 'Pas encore de vote.' : `Vote enregistré\u00a0: ${d.note_boss}/10.` }}{{ d.note_jury === false && data.statut === 'prete' ? ` Le jury n'a pas noté ce dépôt (audit en échec ou dépôt trop gros)\u00a0: ${unDepotNote ? 'ton vote n\'est pas exigé.' : 'aucun dépôt n\'a de score, un vote au moins est exigé pour verrouiller.'}` : '' }}</p>
+                </div>
+                <div class="champ">
+                  <label :for="`commentaire-${d.participation_id}`">Commentaire (facultatif)</label>
+                  <textarea :id="`commentaire-${d.participation_id}`" v-model="saisies[d.participation_id]!.commentaire" rows="3" :aria-describedby="`aide-commentaire-${d.participation_id}`" />
+                  <p :id="`aide-commentaire-${d.participation_id}`" class="champ__aide">1&nbsp;000 caractères au plus.</p>
+                </div>
+                <p class="btns"><button class="btn" type="submit" :aria-disabled="!!vote" :aria-describedby="`depot-${d.depot_id}`">Enregistrer mon vote</button></p>
+              </form>
+              <template v-if="d.jury">
+                <h4>Le jury</h4>
+                <p v-if="d.note_jury === false">Au moins un audit n'a pas abouti&nbsp;: ce dépôt n'a pas de score.</p>
+                <ul v-if="d.jury.length">
+                  <li v-for="a in juryOrdonne(d.jury)" :key="a.jure">
+                    <p><strong>{{ NOM_JURE[a.jure] ?? a.jure }}</strong>&nbsp;: {{ VERDICT[a.verdict] ?? a.verdict }}</p>
+                    <ul>
+                      <li v-for="n in a.notes" :key="n.cle">{{ n.libelle }}&nbsp;: {{ n.note === null ? 'non calculée' : `${n.note}/10` }}</li>
+                    </ul>
+                    <blockquote class="replique">{{ a.replique }}</blockquote>
+                  </li>
+                </ul>
+              </template>
             </li>
           </ul>
           <p role="status" aria-live="polite">{{ annonceArchive }}</p>
+          <p role="status" aria-live="polite">{{ annonceVote }}</p>
+          <template v-if="data.statut === 'prete' && actif && !votesVerrouilles">
+            <h2>Verrouiller mes votes</h2>
+            <p>Une fois verrouillés, tes votes ne changent plus, et tu lis les notes, verdicts et répliques des quatre agents.</p>
+            <p v-if="votesManquants">Il te manque {{ votesManquants }} vote{{ votesManquants > 1 ? 's' : '' }} sur les dépôts notés par le jury.</p>
+            <p v-else-if="aucunVote">Aucun vote pour l'instant&nbsp;: il en faut au moins un pour verrouiller.</p>
+            <p class="btns"><button class="btn btn--primary" type="button" :aria-disabled="occupe" @click="verrouiller">Verrouiller mes votes</button></p>
+          </template>
         </template>
         <template v-if="data.statut === 'prete'">
           <h2>La délibération est terminée</h2>
