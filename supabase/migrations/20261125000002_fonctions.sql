@@ -1653,7 +1653,8 @@ $$;
 -- note du critère calculé vient de depot.note_outillage) ; score final = agents (Boss joueur) ou agents × 2/3 + note du Boss × 10 × 1/3
 -- (Boss juge ; le tiers est la constante 1/3 ci-dessous), arrondi à 0,1. rang : partagé à égalité, le départage passe devant (le premier départagé d'abord : l'ordre des décisions du Boss compte). podium :
 -- rang 1 à 3 avec trois dépôts classés au moins. a_departager : égalité de score avec un autre dépôt classé, sans départage déjà.
--- notes (story 5.5) : la note de chaque critère d'un dépôt classé ({ cle, libelle, note }, du plus lourd au plus léger), nulle sinon.
+-- notes (story 5.5) : la note de chaque critère d'un dépôt classé ({ cle, libelle, note }, du plus lourd au plus léger), nulle sinon ;
+-- elles sont lues une fois (base.criteres, avec le poids) : agents en fait la somme, notes les expose sans le poids.
 -- manipulation : alerte du scan ou manipulation_detectee d'un audit terminé, pour le Boss juge seul et en prete seulement (ce qui
 -- permet la disqualification) : nulle pour tout autre lecteur et après la publication, la vue étant publique.
 -- depot_note et votes_verrouilles y sont recopiés : une vue exécute ses fonctions avec les droits de son lecteur, et ces deux-là
@@ -1669,10 +1670,8 @@ with base as (
       when not d.trop_gros and (c.role_boss = 'joueur' or v.note is not null) and not exists (select 1 from (select distinct jure from public.critere) j
         where not exists (select 1 from public.audit a where a.depot_id = d.id and a.jure = j.jure and a.statut = 'termine')) then 'classe'
       else 'non_note' end as etat,
-    (select coalesce(sum(cr.poids * case when cr.calcule then d.note_outillage
-        else (select (e ->> 'note')::integer from public.audit a, jsonb_array_elements(a.resultat -> 'criteres') e
-          where a.depot_id = d.id and a.jure = cr.jure and a.statut = 'termine' and e ->> 'cle' = cr.cle limit 1) end), 0) / 10.0
-      from public.critere cr) as agents,
+    (select coalesce(sum((e ->> 'poids')::integer * (e ->> 'note')::integer), 0) / 10.0 from jsonb_array_elements(n.criteres) e) as agents,
+    n.criteres,
     exists (select 1 from public.decision x where x.participation_id = p.id and x.type = 'disqualification') as disqualifie,
     exists (select 1 from public.decision x where x.participation_id = p.id and x.type = 'departage') as departage,
     (select x.decide_le from public.decision x where x.participation_id = p.id and x.type = 'departage') as departage_le,
@@ -1685,6 +1684,11 @@ with base as (
   join public.depot d on d.participation_id = p.id
   left join public.compte co on co.id = p.compte_id
   left join public.vote_boss v on v.participation_id = p.id
+  cross join lateral (select jsonb_agg(jsonb_build_object('cle', cr.cle, 'libelle', cr.libelle, 'poids', cr.poids,
+      'note', case when cr.calcule then d.note_outillage
+        else (select (e ->> 'note')::integer from public.audit a, jsonb_array_elements(a.resultat -> 'criteres') e
+          where a.depot_id = d.id and a.jure = cr.jure and a.statut = 'termine' and e ->> 'cle' = cr.cle limit 1) end)
+      order by cr.poids desc, cr.cle) as criteres from public.critere cr) n
   where (c.statut = 'prete' and c.boss_id = (select auth.uid()) and (c.role_boss = 'joueur' or exists (select 1 from public.vote_boss vb
       join public.participation pv on pv.id = vb.participation_id where pv.campagne_id = c.id and vb.verrouille_le is not null)))
     or (c.statut = 'publiee' and c.bloquee_le is null and (c.visibilite = 'publique' or c.boss_id = (select auth.uid())
@@ -1707,12 +1711,7 @@ select r.campagne_id, r.participation_id, r.pseudo,
   case when r.etat = 'classe' then round(r.agents, 1) end as score_agents, r.score, r.rang,
   coalesce(r.rang <= 3 and r.nb_classes >= 3, false) as podium, r.a_departager, r.departage, r.decisions, r.manipulation,
   r.slug,
-  case when r.etat = 'classe' then (
-    select jsonb_agg(jsonb_build_object('cle', cr.cle, 'libelle', cr.libelle,
-      'note', case when cr.calcule then r.note_outillage
-        else (select (e ->> 'note')::integer from public.audit a, jsonb_array_elements(a.resultat -> 'criteres') e
-          where a.depot_id = r.depot_id and a.jure = cr.jure and a.statut = 'termine' and e ->> 'cle' = cr.cle limit 1) end)
-      order by cr.poids desc, cr.cle) from public.critere cr) end as notes
+  case when r.etat = 'classe' then (select jsonb_agg(e - 'poids' order by i) from jsonb_array_elements(r.criteres) with ordinality t(e, i)) end as notes
 from rangs r;
 
 -- Décision du Boss juge (story 5.4, SPECS § 7, AD-9) : départage d'un dépôt à égalité de score avec un autre dépôt classé, ou
