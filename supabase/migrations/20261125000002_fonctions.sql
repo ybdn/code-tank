@@ -1388,6 +1388,9 @@ $$;
 -- perdu plutôt qu'un doublon).
 -- 'fin' (story 4.7) : délibération terminée, fin_prevenue_le ; campagne prete non bloquée dont le Boss a une adresse ;
 --   rend { slug, titre, email }.
+-- 'rappel' (story 6.2) : rappel_prevenu_le ; campagne ouverte, deliberation ou prete non bloquée, dont l'échéance tombe dans moins
+--   de 3 jours (pas encore passée) et dont le Boss a une adresse ; rend { slug, titre, email, date_resultats, etape } où etape
+--   vaut lancer (ouverte), deliberation, voter (prete, Boss juge sans vote verrouillé) ou publier.
 -- 'expiration' (story 6.1) : expiration_prevenue_le ; campagne expiree ; rend { slug, titre, boss, candidats } (adresses, vides si
 --   le compte n'a plus d'adresse : la marque est posée quand même, rien ne reste à réserver) ; candidats = participants inscrits
 --   hors Boss.
@@ -1404,6 +1407,15 @@ begin
     where id = p_campagne and statut = 'prete' and fin_prevenue_le is null and bloquee_le is null
       and exists (select 1 from auth.users u where u.id = boss_id and u.email is not null)
     returning jsonb_build_object('slug', slug, 'titre', titre, 'email', (select u.email from auth.users u where u.id = boss_id)) into v;
+  elsif p_type = 'rappel' then
+    update public.campagne c set rappel_prevenu_le = now()
+    where c.id = p_campagne and c.statut in ('ouverte', 'deliberation', 'prete') and c.rappel_prevenu_le is null and c.bloquee_le is null
+      and now() <= c.date_resultats and now() > c.date_resultats - interval '3 days'
+      and exists (select 1 from auth.users u where u.id = c.boss_id and u.email is not null)
+    returning jsonb_build_object('slug', c.slug, 'titre', c.titre, 'email', (select u.email from auth.users u where u.id = c.boss_id),
+      'date_resultats', c.date_resultats,
+      'etape', case when c.statut = 'ouverte' then 'lancer' when c.statut = 'deliberation' then 'deliberation'
+        when c.role_boss = 'juge' and not public.votes_verrouilles(c.id) then 'voter' else 'publier' end) into v;
   elsif p_type = 'expiration' then
     update public.campagne c set expiration_prevenue_le = now()
     where c.id = p_campagne and c.statut = 'expiree' and c.expiration_prevenue_le is null
@@ -1913,12 +1925,22 @@ as $$
 $$;
 
 
--- Cycle de vie : expiration (epic 6, AD-4 (4), AD-11, AD-12) --------------------------------------------------
--- Rôle de service seul (…_droits.sql). Le cron (story 6.1) appelle les fonctions « échues » et efface du bucket les chemins
+-- Cycle de vie : expiration, rappel et archivage (epic 6, AD-4 (4), AD-11, AD-12) --------------------------------------------------
+-- Rôle de service seul (…_droits.sql). Le cron (story 6.1 à 6.3) appelle les fonctions « échues » et efface du bucket les chemins
 -- qu'elles rendent (AD-11) ; chaque passage traite 50 campagnes au plus, le reste attend le suivant (le cron est quotidien).
 
--- Cron : les campagnes expirées dont l'e-mail n'est pas réservé (ids seulement, mêmes conditions que reserver_envoi), que le site
--- réserve une à une ; 50 au plus par passage.
+-- Cron : les campagnes qui attendent leur rappel ou leur e-mail d'expiration (ids seulement, mêmes conditions que reserver_envoi),
+-- que le site réserve une à une ; 50 au plus par passage.
+create function public.rappels_a_prevenir()
+returns setof uuid
+language sql stable security definer set search_path = ''
+as $$
+  select c.id from public.campagne c
+  where c.statut in ('ouverte', 'deliberation', 'prete') and c.rappel_prevenu_le is null and c.bloquee_le is null
+    and now() <= c.date_resultats and now() > c.date_resultats - interval '3 days'
+    and exists (select 1 from auth.users u where u.id = c.boss_id and u.email is not null)
+  order by c.date_resultats limit 50
+$$;
 create function public.expirations_a_prevenir()
 returns setof uuid
 language sql stable security definer set search_path = ''

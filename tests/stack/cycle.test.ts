@@ -1,6 +1,6 @@
-// Cycle de vie (story 6.1) contre la pile locale et le serveur construit, avec un faux serveur SMTP local (aucun e-mail réel) :
-// le cron expire une campagne échue (archives effacées du vrai bucket, e-mail au Boss et au participant, une fois). Le Boss d'une
-// campagne expirée en crée une autre.
+// Cycle de vie (stories 6.1 et 6.2) contre la pile locale et le serveur construit, avec un faux serveur SMTP local (aucun e-mail réel) :
+// le cron expire une campagne échue (archives effacées du vrai bucket, e-mail au Boss et au participant, une fois) et rappelle le
+// Boss 3 jours avant l'échéance (une fois). Le Boss d'une campagne expirée en crée une autre.
 import { createServer, type AddressInfo, type Server } from 'node:net'
 import { randomBytes, randomInt, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -95,8 +95,9 @@ const present = async (chemin: string) => (await fetch(`${API}/storage/v1/object
 const dates = (id: string, ouverture: string, cloture: string, resultats: string) =>
   sql(`update public.campagne set ouverture_inscriptions = now() - interval '${ouverture}', cloture_depot = now() - interval '${cloture}', date_resultats = now() + interval '${resultats}' where id = '${id}'`)
 
-let bossA: Membre, candidatA: Membre
+let bossA: Membre, candidatA: Membre, bossB: Membre
 let expiree: Awaited<ReturnType<typeof campagne>>
+let rappelee: Awaited<ReturnType<typeof campagne>>
 
 beforeAll(async () => {
   fauxSmtp = smtp()
@@ -106,8 +107,8 @@ beforeAll(async () => {
     NUXT_SITE_URL: 'https://code-tank.test', NUXT_SMTP_HOST: '127.0.0.1', NUXT_SMTP_PORT: String(port), CRON_SECRET: SECRET_CRON,
   })
   sql('update public.reglage set mode_acces = \'ouvert\'')
-  ;[bossA, candidatA] = [await membre(), await membre()]
-  ;expiree = await campagne(bossA, candidatA)
+  ;[bossA, candidatA, bossB] = [await membre(), await membre(), await membre()]
+  ;[expiree, rappelee] = [await campagne(bossA, candidatA), await campagne(bossB, candidatA)]
   // Les e-mails d'autres fichiers (fin de délibération, résultats) ne sont pas l'objet de ce test.
   sql('update public.campagne set fin_prevenue_le = now() where fin_prevenue_le is null')
   sql('update public.participation set resultat_prevenu_le = now() where resultat_prevenu_le is null')
@@ -120,6 +121,20 @@ afterAll(async () => {
   await nettoyer()
 })
 
+describe('cron : rappel à 3 jours (story 6.2)', () => {
+  it('une campagne ouverte dont l\'échéance tombe dans 2 jours : un rappel au Boss, une seule fois', async () => {
+    dates(rappelee.id, '10 days', '1 hour', '2 days')
+    expect((await cron()).rappels_prevenus).toBeGreaterThanOrEqual(1)
+    const mails = recus(bossB.u.email)
+    expect(mails).toHaveLength(1)
+    expect(mails[0]).toContain('Lance la délibération')
+    expect(mails[0]).toContain(`/boss/${rappelee.slug}`)
+    await cron()
+    expect(recus(bossB.u.email)).toHaveLength(1)
+    expect(recus(bossA.u.email)).toHaveLength(0)
+  })
+})
+
 describe('cron : expiration (story 6.1)', () => {
   it('une campagne échue expire : archives effacées du bucket, e-mail au Boss et au participant, une seule fois', async () => {
     expect(await present(expiree.chemin)).toBe(true)
@@ -130,6 +145,7 @@ describe('cron : expiration (story 6.1)', () => {
     expect(await present(expiree.chemin)).toBe(false)
     expect(recus(bossA.u.email)).toHaveLength(1)
     expect(recus(bossA.u.email)[0]).toContain('a expiré')
+    // candidatA est aussi inscrit à la campagne de rappel, non expirée : un seul e-mail, celui de l'expiration.
     expect(recus(candidatA.u.email)).toHaveLength(1)
     await cron()
     expect(recus(bossA.u.email)).toHaveLength(1)

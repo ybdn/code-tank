@@ -239,8 +239,10 @@ grant select on public.mon_entretien, public.rapport to authenticated;
 revoke all on function public.reserver_resultats(uuid), public.resultats_a_prevenir() from public, anon, authenticated;
 grant execute on function public.reserver_resultats(uuid), public.resultats_a_prevenir() to service_role;
 
--- Cycle de vie (epic 6, story 6.1) : expiration, rôle de service seul, jamais authenticated (PostgREST les exposerait : n'importe
--- quel compte ferait expirer une campagne, ou poserait la marque d'un e-mail). reserver_envoi est dans la section précédente, avec
--- son paramètre de type.
-revoke all on function public.expirations_a_prevenir(), public.expirer_campagne(uuid), public.expirer_echues() from public, anon, authenticated;
-grant execute on function public.expirations_a_prevenir(), public.expirer_campagne(uuid), public.expirer_echues() to service_role;
+-- Cycle de vie (epic 6, stories 6.1 et 6.2) : expiration et rappel, rôle de service seul, jamais authenticated (PostgREST les
+-- exposerait : n'importe quel compte ferait expirer une campagne, ou poserait la marque d'un e-mail). reserver_envoi est dans la
+-- section précédente, avec son paramètre de type.
+revoke all on function public.rappels_a_prevenir(), public.expirations_a_prevenir(), public.expirer_campagne(uuid),
+  public.expirer_echues() from public, anon, authenticated;
+grant execute on function public.rappels_a_prevenir(), public.expirations_a_prevenir(), public.expirer_campagne(uuid),
+  public.expirer_echues() to service_role;

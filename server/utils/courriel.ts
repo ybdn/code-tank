@@ -66,3 +66,22 @@ export function courrielExpiration(titre: string, boss: boolean) {
       : `La campagne « ${t} » a expiré sans publier de résultats. Ton archive de code est effacée de Code Tank et rien n'est publié.`,
   }
 }
+
+const RESTE_A_FAIRE = {
+  lancer: 'Lance la délibération : elle ne part plus moins de 2 jours avant cette date.',
+  deliberation: 'La délibération est en cours : suis-la, termine-la si elle reste bloquée, relis les répliques puis publie les résultats.',
+  voter: 'Les audits sont terminés : vote pour chaque dépôt, verrouille tes votes, relis les répliques puis publie les résultats.',
+  publier: 'Les audits sont terminés : relis les répliques puis publie les résultats.',
+}
+export type EtapeRappel = keyof typeof RESTE_A_FAIRE
+
+// E-mail de rappel au Boss, 3 jours avant l'échéance (story 6.2, AD-12) : ce qui reste à faire selon l'étape. `date` : la date des
+// résultats, au format ISO. Lien direct vers l'espace du Boss, sans paramètre de pistage.
+export function courrielRappel(siteUrl: string, slug: string, titre: string, etape: EtapeRappel, date: string) {
+  const t = titre.replace(/[\r\n\u0085\u2028\u2029]+/g, ' ').trim()
+  const jour = new Date(date).toLocaleString('fr-FR', { timeZone: 'Europe/Paris', dateStyle: 'long', timeStyle: 'short' })
+  return {
+    sujet: `Code Tank — ${t} : plus que 3 jours avant l'échéance`,
+    texte: `Ta campagne « ${t} » expire le ${jour} si ses résultats ne sont pas publiés : les archives déposées seront alors effacées et rien ne sera publié. ${RESTE_A_FAIRE[etape]}\n${siteUrl.replace(/\/+$/, '')}/boss/${slug}`,
+  }
+}

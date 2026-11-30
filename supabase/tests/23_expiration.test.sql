@@ -50,7 +50,7 @@ insert into public.audit (depot_id, jure, statut) values
 
 -- Droits.
 select is_empty($$
-  select f, r from unnest(array['public.expirer_campagne(uuid)', 'public.expirer_echues()',
+  select f, r from unnest(array['public.expirer_campagne(uuid)', 'public.expirer_echues()', 'public.rappels_a_prevenir()',
     'public.expirations_a_prevenir()', 'public.reserver_envoi(uuid, text)']) f, unnest(array['anon', 'authenticated']) r
   where has_function_privilege(r, f, 'execute')
 $$, 'anon et authenticated n''exécutent aucune fonction du cycle de vie');
@@ -58,7 +58,7 @@ select ok(has_function_privilege('service_role', 'public.expirer_campagne(uuid)'
   and has_function_privilege('service_role', 'public.expirer_echues()', 'execute')
   and has_function_privilege('service_role', 'public.expirations_a_prevenir()', 'execute'), 'le rôle de service les exécute');
 select is_empty($$select 1 from information_schema.routine_privileges where grantee = 'PUBLIC'
-  and routine_name in ('expirer_campagne', 'expirer_echues', 'expirations_a_prevenir', 'reserver_envoi')$$, 'PUBLIC n''en exécute aucune');
+  and routine_name in ('expirer_campagne', 'expirer_echues', 'rappels_a_prevenir', 'expirations_a_prevenir', 'reserver_envoi')$$, 'PUBLIC n''en exécute aucune');
 
 -- b7 crée une campagne : son brouillon échu expire, sans e-mail à envoyer (son Boss le sait, il n'a ni participant ni fichier).
 set local role authenticated;

@@ -4,7 +4,7 @@ import { serverSupabaseServiceRole } from '#supabase/server'
 // E-mails du cycle de vie envoyés par le cron (AD-12), même motif que prevenirFin : reserver_envoi pose la marque avant l'envoi,
 // seul l'appelant qui l'obtient envoie, tout échec est journalisé par un code fixe sans adresse ni message SMTP.
 // shortcut: la marque est posée avant l'envoi (un e-mail perdu plutôt qu'un doublon) ; un envoi en échec n'est pas rejoué.
-async function reserver(event: H3Event, campagneId: string, type: 'expiration') {
+async function reserver(event: H3Event, campagneId: string, type: 'rappel' | 'expiration') {
   const config = useRuntimeConfig(event)
   const erreurConfig = erreurConfigCourriel(config)
   if (erreurConfig) {
@@ -29,6 +29,15 @@ async function envoyer(config: ReturnType<typeof useRuntimeConfig>, type: string
     console.error(`E-mail de ${type} : envoi en échec, e-mail perdu,`, typeof code === 'string' ? code : 'sans code')
     return false
   }
+}
+
+// Rappel du Boss, 3 jours avant l'échéance (story 6.2) : vrai si l'e-mail est parti.
+export async function prevenirRappel(event: H3Event, campagneId: string): Promise<boolean> {
+  const r = await reserver(event, campagneId, 'rappel')
+  if (!r) return false
+  const { slug, titre, email, etape, date_resultats } = r.data as { slug: string; titre: string; email: string; etape: EtapeRappel; date_resultats: string }
+  const { sujet, texte } = courrielRappel(r.config.siteUrl, slug, titre, etape, date_resultats)
+  return envoyer(r.config, 'rappel', email, sujet, texte)
 }
 
 // « Campagne expirée » au Boss et aux participants inscrits (story 6.1) : le nombre d'e-mails partis.

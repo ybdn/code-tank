@@ -2,7 +2,7 @@ import { serverSupabaseServiceRole } from '#supabase/server'
 
 // Appelée une fois par jour par le planificateur de l'hébergeur (vercel.json). Les tâches de conservation arrivent avec le schéma
 // qu'elles purgent (epic 6) : expiration des campagnes échues (la fonction SQL traite
-// 50 campagnes au plus par passage, le reste attend le suivant), e-mails d'expiration. Un échec d'une tâche est
+// 50 campagnes au plus par passage, le reste attend le suivant), e-mails d'expiration et de rappel. Un échec d'une tâche est
 // journalisé par code et ne fait pas échouer les autres. Elle déclenche aussi le jury, filet d'AD-7 si un appel après dépôt s'est perdu ; sans
 // attendre sa réponse ni échouer avec lui (appelerJury ne lève jamais). Elle clôture enfin toute clé du Boss de plus de 48 h ou
 // dont la campagne n'est plus en délibération (story 4.6, AD-4 (4)), et prévient le Boss d'une délibération terminée (story 4.7). Réponse : des compteurs, jamais une donnée personnelle.
@@ -23,14 +23,15 @@ export default defineEventHandler(async (event) => {
       return 0
     }
   }
-  // E-mails réservés un à un (AD-12) : « campagne expirée » (story 6.1).
-  const prevenir = async <T>(nom: string, rpc: 'expirations_a_prevenir', envoyer: (id: string) => Promise<T>) => {
+  // E-mails réservés un à un (AD-12) : « campagne expirée » (story 6.1) puis rappel du Boss (story 6.2).
+  const prevenir = async <T>(nom: string, rpc: 'expirations_a_prevenir' | 'rappels_a_prevenir', envoyer: (id: string) => Promise<T>) => {
     const { data, error } = await service.rpc(rpc)
     if (error) console.error(`${nom} : liste en échec,`, error.code)
     return Promise.all(((data ?? []) as string[]).map(envoyer))
   }
   const expirees = await passer('Expiration des campagnes', 'expirer_echues')
   const expirations = (await prevenir('E-mail d\'expiration', 'expirations_a_prevenir', (id) => prevenirExpiration(event, id))).reduce((a, b) => a + b, 0)
+  const rappels = (await prevenir('E-mail de rappel', 'rappels_a_prevenir', (id) => prevenirRappel(event, id))).filter(Boolean).length
   const { data, error } = await serverSupabaseServiceRole(event).rpc('cloturer_cles_expirees')
   if (error) {
     console.error('Clôture des clés expirées :', error.code)
@@ -46,5 +47,5 @@ export default defineEventHandler(async (event) => {
   if (resultats.error) console.error('Liste des résultats à prévenir :', resultats.error.code)
   const courriels = await Promise.all(((resultats.data ?? []) as string[]).map((id) => prevenirResultats(event, id)))
   return { ...(data as { cles_cloturees: number; echecs: number }), fins_prevenues: envois.filter(Boolean).length, resultats_prevenus: courriels.reduce((a, b) => a + b, 0),
-    expirees, expirations_prevenues: expirations }
+    expirees, expirations_prevenues: expirations, rappels_prevenus: rappels }
 })

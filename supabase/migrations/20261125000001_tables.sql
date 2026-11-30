@@ -98,8 +98,9 @@ create table public.campagne (
   fin_prevenue_le timestamptz,
   -- Publication des résultats (story 5.5) : posée par publier_campagne seule, avec le passage à publiee ; null avant.
   publiee_le timestamptz,
-  -- E-mail « campagne expirée » au Boss et aux participants (story 6.1, AD-12) : posé par reserver_envoi seule, avant l'envoi ;
-  -- null tant que l'envoi n'est pas réservé.
+  -- Cycle de vie (epic 6, AD-12) : rappel du Boss 3 jours avant l'échéance (story 6.2) et e-mail « campagne expirée » au Boss et
+  -- aux participants (story 6.1), posés par reserver_envoi seule, avant l'envoi ; null tant que l'envoi n'est pas réservé.
+  rappel_prevenu_le timestamptz,
   expiration_prevenue_le timestamptz,
   constraint campagne_dates_ordre check (ouverture_inscriptions < cloture_depot and cloture_depot < date_resultats),
   -- Jours comptés à l'heure de Paris, comme le formulaire, quel que soit le fuseau de la session (UTC sous PostgREST) :
