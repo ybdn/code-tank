@@ -110,6 +110,18 @@ pnpm build
   **404**. Le site signe ensuite un lien de 60 s (clé de service, téléchargement) ; réponse `{ url }`. Signature en échec :
   **503**, la trace reste (un essai compte). Sur `/boss/[slug]`, le Boss juge voit chaque dépôt, ses alertes (en texte) et le
   bouton « Télécharger l'archive filtrée » à côté de « N'exécute jamais ce code. ».
+- Votes du Boss juge (story 5.2, AD-9) : `depots` porte aussi, pour le Boss juge seul (nuls pour le joueur), `note_jury` (le jury a
+  noté le dépôt : ni trop gros, un audit terminé par juré), `note_boss`, `commentaire_boss`, `votes_verrouilles` et `jury`, nul tant
+  que les votes ne sont pas verrouillés (vote à l'aveugle), puis un élément par audit terminé : `{ jure, verdict, replique, notes:
+  [{ cle, libelle, note }] }` (la note calculée d'outillage comprise), jamais les preuves, justifications, points forts ni pistes.
+  `PUT /api/boss/[slug]/votes/[participation]` (corps `{ note, commentaire? }`) : forme uuid (**404**), Boss (**404**), JSON
+  (**415**), note entière et commentaire texte ou absent (**400**), puis `voter` (JWT du Boss) : note de 0 à 10, commentaire de
+  1 000 caractères au plus (espaces de bord retirés, vide : aucun), créé ou remplacé ; Boss joueur, étape autre que `deliberation`
+  ou `prete`, campagne bloquée ou échue, compte non actif, votes verrouillés : **409** ; dépôt hors de la campagne : **404**.
+  Réponse `{ note, commentaire }`. `POST /api/boss/[slug]/votes/verrouillage` : Boss (**404**), JSON (**415**), puis
+  `verrouiller_votes` : campagne `prete`, un vote par dépôt noté par le jury, au moins un vote (**409** sinon) ; pose
+  `verrouille_le` sur tous ses votes ; réponse `{ verrouille_le }`. Sur `/boss/[slug]`, un formulaire de vote par dépôt, le bloc
+  « Verrouiller mes votes » en `prete`, puis le vote figé et, par agent, verdict, notes par critère et réplique.
 - `server/utils/json.ts` : `exigerJson`, **415** pour toute route d'écriture dont le corps n'est pas du JSON.
 - `server/utils/debit.ts` : limite de débit par adresse IP (`limiter`, plafonds dans `PLAFONDS`). L'IP n'est jamais stockée :
   seule son empreinte HMAC-SHA-256 (`NUXT_SECRET_DEBIT`) part à `consommer_debit`. Sans secret ou base injoignable : **503** ;
@@ -214,7 +226,7 @@ Trois migrations datées du même jour (AD-13) :
   rôle de service, **42501** sinon ; refusée au Boss avant la clôture des dépôts, pour ne pas trahir la taille des
   dépôts concurrents). Table `audit` (story 4.2) : un audit par couple dépôt × juré, créé par `lancer_deliberation` et écrit par les
   fonctions de la story 4.4. Délibération (story 4.3) : colonnes `plafond_usd`, `lancements` (3 au plus) et `cle_fin` (4
-  derniers caractères de la clé) de `campagne`, table `engagement` (version et date de chaque lancement), table `telechargement` (story 5.1 : qui, quoi, quand pour chaque archive filtrée demandée ; la ligne survit au retrait du dépôt) ;
+  derniers caractères de la clé) de `campagne`, table `engagement` (version et date de chaque lancement), table `telechargement` (story 5.1 : qui, quoi, quand pour chaque archive filtrée demandée ; la ligne survit au retrait du dépôt), table `vote_boss` (story 5.2 : une note de 0 à 10 et un commentaire facultatif du Boss juge par participation, `verrouille_le` ; part avec la participation) ;
   `depense_audits` (somme des `cout_usd`, Boss ou rôle de service) ; `lancer_deliberation(compte, campagne, clé, plafond, version)`
   (Boss de la campagne, aucune réception en attente, dépôts
   clos, 48 h au moins avant les résultats, moins de trois lancements, aucune clé rangée, dépensé + pire cas ≤ plafond ; crée
@@ -234,7 +246,11 @@ Trois migrations datées du même jour (AD-13) :
   `deliberation` ou `prete`, sinon 0 ligne ; un dépôt actif par participation inscrite, alertes pour le Boss juge seul) et
   `journaliser_telechargement(campagne, dépôt)` (Boss juge, compte actif, `deliberation` ou `prete`, campagne vivante, dépôt de
   cette campagne d'une participation inscrite avec archive filtrée ; écrit `telechargement`, qui, quoi, quand, et rend le
-  chemin ; tout refus en `CT404`, rien d'écrit).
+  chemin ; tout refus en `CT404`, rien d'écrit). Votes (story 5.2), `authenticated` seul, verrou de la campagne : `voter(campagne,
+  participation, note, commentaire)` (Boss juge, campagne vivante, compte actif, `deliberation` ou `prete`, dépôt actif d'une
+  participation inscrite de la campagne, votes non verrouillés ; crée ou remplace la ligne) et `verrouiller_votes(campagne)` (mêmes
+  gardes, `prete`, un vote par dépôt noté, au moins un vote ; pose `verrouille_le` partout). Internes, exécutables par aucun rôle :
+  `depot_note(dépôt)` (ni trop gros, un audit terminé par juré) et `votes_verrouilles(campagne)`.
   Le déclencheur `campagne_cle_sortie` efface la clé et `cle_fin` à toute sortie de `deliberation` (`prete`, `expiree`), et
   `campagne_cle_suppression` à la suppression de la campagne (Vault n'a pas de clé étrangère).
   Audits écrits par prive (story 4.4, AD-5, AD-6), toutes `for update` sur la campagne et refusées hors `deliberation` :
@@ -284,7 +300,8 @@ Trois migrations datées du même jour (AD-13) :
   (garde du Boss dans la fonction), leurs fonctions internes (`effacer_cle_sortie`, `audits_termines`, `abandonner_audits`) par aucun rôle ;
   `ecrire_tokens_exacts`, `marquer_envoye` et `enregistrer_audit` par le rôle de service seul, `cout_tokens` par aucun
   rôle ; `telechargement` sans politique, ni droit client ni droit du rôle de service (lue par personne depuis le site) ;
-  `depots_du_boss` et `journaliser_telechargement` par `authenticated` seul (gardes dans les fonctions) ; le schéma `vault`
+  `depots_du_boss` et `journaliser_telechargement` par `authenticated` seul (gardes dans les fonctions) ; `vote_boss` de même,
+  écrite par `voter` et `verrouiller_votes`, `authenticated` seul ; le schéma `vault`
   est fermé à `anon` et `authenticated`.
 
 Refus par défaut : `anon` et `authenticated` n'écrivent jamais directement dans une table ; les écritures passent par des

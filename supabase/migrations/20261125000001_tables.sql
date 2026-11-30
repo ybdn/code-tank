@@ -211,3 +211,15 @@ create table public.telechargement (
   compte_id uuid not null references public.compte,
   telecharge_le timestamptz not null default now()
 );
+
+-- Vote du Boss juge (story 5.2, SPECS § 7, AD-9) : une note de 0 à 10 par dépôt, un commentaire facultatif, son tiers du score.
+-- Une ligne au plus par participation, écrite par voter et verrouiller_votes seules, lue par le Boss juge par depots_du_boss.
+-- verrouille_le : posé à tous les votes de la campagne d'un coup par verrouiller_votes ; ensuite, plus aucune modification.
+create table public.vote_boss (
+  id uuid primary key default gen_random_uuid(),
+  participation_id uuid not null unique references public.participation on delete cascade,
+  note integer not null check (note between 0 and 10),
+  commentaire text check (char_length(commentaire) between 1 and 1000),
+  vote_le timestamptz not null default now(),
+  verrouille_le timestamptz
+);

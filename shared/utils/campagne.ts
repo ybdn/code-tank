@@ -36,7 +36,18 @@ export type AlerteIntegrite = { type: string; nb: number; exemples: { fichier: s
 export type DepotBoss = {
   participation_id: string; depot_id: string; pseudo: string | null
   alerte_manipulation: boolean | null; alertes_integrite: AlerteIntegrite[] | null; archive_disponible: boolean | null
+  // Vote (story 5.2), pour le Boss juge seul : dépôt noté par le jury (son vote y est exigé au verrouillage), sa note et son
+  // commentaire, votes verrouillés ; puis, une fois verrouillés seulement, les résultats du jury (nuls avant : vote à l'aveugle).
+  note_jury: boolean | null; note_boss: number | null; commentaire_boss: string | null; votes_verrouilles: boolean | null
+  jury: AuditJury[] | null
 }
+// Un audit terminé, tel que le Boss juge le lit après le verrouillage : jamais les preuves, points forts ni pistes.
+export type AuditJury = {
+  jure: string; verdict: 'convaincu' | 'pas_convaincu'; replique: string
+  notes: { cle: string; libelle: string; note: number | null }[]
+}
+export const NOM_JURE: Record<string, string> = { sudo: 'Sudo', refacto: 'Refacto', lint: 'Lint', pitch: 'Pitch' }
+export const VERDICT: Record<string, string> = { convaincu: 'Convaincu', pas_convaincu: 'Pas convaincu' }
 
 // Progression du jury (story 4.7, progression_deliberation) : audits par statut et coût cumulé en dollars.
 export type Progression = { termines: number; en_cours: number; echecs: number; a_envoyer: number; cout_usd: number }

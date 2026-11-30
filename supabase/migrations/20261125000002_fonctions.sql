@@ -1407,14 +1407,38 @@ $$;
 
 -- Jugement (epic 5) ------------------------------------------------------------------------------
 
--- Dépôts de la campagne pour son Boss (story 5.1, AD-9), en deliberation ou prete seulement, sinon 0 ligne (comme pour tout
--- autre compte) : un par dépôt actif d'une participation inscrite. Alertes et disponibilité de l'archive filtrée pour le Boss
--- juge seul, nulles pour le joueur. Alertes d'intégrité regroupées par type, dans l'ordre de première apparition : nombre de
+-- Dépôt noté par le jury (story 5.2, AD-5 (5)) : ni trop gros, et un audit terminé pour chaque juré. Un dépôt dont un audit est en
+-- échec n'a pas de score : le vote du Boss juge n'y est pas exigé. Interne : exécutable par aucun rôle.
+create function public.depot_note(p_depot uuid)
+returns boolean
+language sql stable set search_path = ''
+as $$
+  select exists (select 1 from public.depot d where d.id = p_depot and not d.trop_gros)
+    and not exists (select 1 from (select distinct jure from public.critere) j
+      where not exists (select 1 from public.audit a where a.depot_id = p_depot and a.jure = j.jure and a.statut = 'termine'))
+$$;
+
+-- Votes du Boss juge verrouillés (story 5.2) : verrouiller_votes les pose tous d'un coup, un seul suffit à le savoir. Interne.
+create function public.votes_verrouilles(p_campagne uuid)
+returns boolean
+language sql stable set search_path = ''
+as $$
+  select exists (select 1 from public.vote_boss v join public.participation p on p.id = v.participation_id
+    where p.campagne_id = p_campagne and v.verrouille_le is not null)
+$$;
+
+-- Dépôts de la campagne pour son Boss (stories 5.1 et 5.2, AD-9), en deliberation ou prete seulement, sinon 0 ligne (comme pour
+-- tout autre compte) : un par dépôt actif d'une participation inscrite. Pour le Boss juge seul, nuls pour le joueur : alertes,
+-- disponibilité de l'archive filtrée, dépôt noté par le jury (depot_note : son vote y est exigé au verrouillage), son vote (note,
+-- commentaire) et le verrouillage. Alertes d'intégrité regroupées par type, dans l'ordre de première apparition : nombre de
 -- fichiers et cinq exemples au plus ({ type, nb, exemples: [{ fichier, ligne? }] }), pour qu'un type répété des centaines de fois
 -- n'en cache pas un autre ni n'alourdisse la réponse. Un élément qui n'est pas un objet est ignoré.
+-- jury : nul pour le joueur et tant que les votes ne sont pas verrouillés (vote à l'aveugle) ; ensuite, un élément par audit
+-- terminé ({ jure, verdict, replique, notes: [{ cle, libelle, note }] }, critères de critere, la note calculée note_outillage
+-- pour un critère calculé), jamais les preuves, justifications, points forts, pistes ni la détection de manipulation.
 create function public.depots_du_boss(p_campagne uuid)
 returns table (participation_id uuid, depot_id uuid, pseudo text, alerte_manipulation boolean, alertes_integrite jsonb,
-  archive_disponible boolean)
+  archive_disponible boolean, note_jury boolean, note_boss integer, commentaire_boss text, votes_verrouilles boolean, jury jsonb)
 language sql stable security definer set search_path = ''
 as $$
   select p.id, d.id, co.pseudo,
@@ -1428,11 +1452,25 @@ as $$
           from jsonb_array_elements(d.alertes_integrite) with ordinality x(a, n) where jsonb_typeof(x.a) = 'object') e
         group by e.a->>'type'
       ) g) end,
-    case when c.role_boss = 'juge' then d.chemin_filtre is not null end
+    case when c.role_boss = 'juge' then d.chemin_filtre is not null end,
+    case when c.role_boss = 'juge' then public.depot_note(d.id) end,
+    case when c.role_boss = 'juge' then v.note end,
+    case when c.role_boss = 'juge' then v.commentaire end,
+    case when c.role_boss = 'juge' then public.votes_verrouilles(c.id) end,
+    case when c.role_boss = 'juge' and public.votes_verrouilles(c.id) then (
+      select coalesce(jsonb_agg(jsonb_build_object('jure', a.jure, 'verdict', a.resultat ->> 'verdict',
+          'replique', a.resultat ->> 'replique',
+          'notes', (select coalesce(jsonb_agg(jsonb_build_object('cle', cr.cle, 'libelle', cr.libelle,
+              'note', case when cr.calcule then d.note_outillage
+                else (select (e ->> 'note')::integer from jsonb_array_elements(a.resultat -> 'criteres') e
+                  where e ->> 'cle' = cr.cle limit 1) end) order by cr.poids desc, cr.cle), '[]')
+            from public.critere cr where cr.jure = a.jure)) order by a.jure), '[]')
+      from public.audit a where a.depot_id = d.id and a.statut = 'termine') end
   from public.campagne c
   join public.participation p on p.campagne_id = c.id and p.etat = 'inscrit'
   join public.depot d on d.participation_id = p.id
   left join public.compte co on co.id = p.compte_id
+  left join public.vote_boss v on v.participation_id = p.id
   where c.id = p_campagne and c.boss_id = auth.uid() and c.statut in ('deliberation', 'prete')
   order by co.pseudo, d.id
 $$;
@@ -1463,5 +1501,101 @@ begin
   end if;
   insert into public.telechargement (campagne_id, depot_id, compte_id) values (p_campagne, p_depot, auth.uid());
   return v_chemin;
+end
+$$;
+
+-- Vote du Boss juge (story 5.2, SPECS § 7, AD-9) : note de 0 à 10 et commentaire facultatif (espaces de bord retirés ; vide :
+-- aucun) sur le dépôt actif d'une participation inscrite de sa campagne, en deliberation ou prete, campagne vivante, compte
+-- actif, tant que ses votes ne sont pas verrouillés. Crée ou remplace la ligne. Verrou de la campagne (for update) : un vote et un
+-- verrouillage simultanés se suivent. Rend la note et le commentaire rangés.
+-- shortcut: pas de limite de débit (au plus une ligne par inscrit, celles du Boss juge, remplacées sur place).
+create function public.voter(p_campagne uuid, p_participation uuid, p_note integer, p_commentaire text)
+returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_c public.campagne%rowtype;
+  v_commentaire text := nullif(btrim(p_commentaire, E' \t\r\n\u00a0'), '');
+  v_vote public.vote_boss%rowtype;
+begin
+  select * into v_c from public.campagne where id = p_campagne and boss_id = auth.uid() for update;
+  if not found then
+    raise exception 'Campagne introuvable.' using errcode = 'CT404';
+  end if;
+  if v_c.role_boss <> 'juge' then
+    raise exception 'Seul le Boss juge vote.';
+  end if;
+  if not public.campagne_vivante(p_campagne) then
+    raise exception 'Cette campagne est bloquée ou échue : les votes ne changent plus.';
+  end if;
+  if not public.compte_actif() then
+    raise exception 'Ton compte n''est pas actif.';
+  end if;
+  if v_c.statut not in ('deliberation', 'prete') then
+    raise exception 'Le vote est ouvert pendant la délibération seulement.';
+  end if;
+  if not exists (select 1 from public.participation p join public.depot d on d.participation_id = p.id
+    where p.id = p_participation and p.campagne_id = p_campagne and p.etat = 'inscrit') then
+    raise exception 'Dépôt introuvable.' using errcode = 'CT404';
+  end if;
+  if public.votes_verrouilles(p_campagne) then
+    raise exception 'Tes votes sont verrouillés : ils ne changent plus.';
+  end if;
+  if p_note is null or p_note not between 0 and 10 then
+    raise exception 'Note refusée : un entier de 0 à 10.';
+  end if;
+  if char_length(v_commentaire) > 1000 then
+    raise exception 'Commentaire trop long : 1 000 caractères au plus.';
+  end if;
+  insert into public.vote_boss (participation_id, note, commentaire) values (p_participation, p_note, v_commentaire)
+  on conflict (participation_id) do update set note = excluded.note, commentaire = excluded.commentaire, vote_le = now()
+  returning * into v_vote;
+  return jsonb_build_object('note', v_vote.note, 'commentaire', v_vote.commentaire);
+end
+$$;
+
+-- Verrouillage des votes du Boss juge (story 5.2, SPECS § 7) : campagne prete (le jury a fini), vivante, compte actif, pas déjà
+-- verrouillée, un vote pour chaque dépôt noté par le jury (depot_note ; un dépôt sans score n'en exige pas) et au moins un vote.
+-- Pose verrouille_le sur tous ses votes d'un coup ; depots_du_boss lui montre ensuite les notes, verdicts et répliques du jury.
+-- Mêmes gardes et même verrou que voter. Rend l'instant du verrouillage.
+-- shortcut: sans aucun vote (aucun dépôt noté), le verrouillage est refusé ; à trancher avec la publication (story 5.5).
+create function public.verrouiller_votes(p_campagne uuid)
+returns timestamptz
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_c public.campagne%rowtype;
+begin
+  select * into v_c from public.campagne where id = p_campagne and boss_id = auth.uid() for update;
+  if not found then
+    raise exception 'Campagne introuvable.' using errcode = 'CT404';
+  end if;
+  if v_c.role_boss <> 'juge' then
+    raise exception 'Seul le Boss juge vote.';
+  end if;
+  if not public.campagne_vivante(p_campagne) then
+    raise exception 'Cette campagne est bloquée ou échue : les votes ne changent plus.';
+  end if;
+  if not public.compte_actif() then
+    raise exception 'Ton compte n''est pas actif.';
+  end if;
+  if v_c.statut <> 'prete' then
+    raise exception 'Les votes se verrouillent une fois la délibération terminée.';
+  end if;
+  if public.votes_verrouilles(p_campagne) then
+    raise exception 'Tes votes sont déjà verrouillés.';
+  end if;
+  if exists (select 1 from public.participation p join public.depot d on d.participation_id = p.id
+    where p.campagne_id = p_campagne and p.etat = 'inscrit' and public.depot_note(d.id)
+      and not exists (select 1 from public.vote_boss v where v.participation_id = p.id)) then
+    raise exception 'Il manque un vote : note chaque dépôt noté par le jury avant de verrouiller.';
+  end if;
+  if not exists (select 1 from public.vote_boss v join public.participation p on p.id = v.participation_id
+    where p.campagne_id = p_campagne) then
+    raise exception 'Aucun vote à verrouiller.';
+  end if;
+  update public.vote_boss v set verrouille_le = now() from public.participation p
+  where p.id = v.participation_id and p.campagne_id = p_campagne;
+  return now();
 end
 $$;

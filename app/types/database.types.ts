@@ -275,6 +275,26 @@ isOneToOne: false
                   Relationships: [
                     
                   ]
+                },"vote_boss": {
+                  Row: {
+                    "commentaire": string | null,"id": string,"note": number,"participation_id": string,"verrouille_le": string | null,"vote_le": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "commentaire"?: string | null,"id"?: string,"note": number,"participation_id": string,"verrouille_le"?: string | null,"vote_le"?: string
+                  }
+                  Update: {
+                    "commentaire"?: string | null,"id"?: string,"note"?: number,"participation_id"?: string,"verrouille_le"?: string | null,"vote_le"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "vote_boss_participation_id_fkey"
+      columns: ["participation_id"]
+isOneToOne: true
+      referencedRelation: "participation"
+      referencedColumns: ["id"]
+    }
+                  ]
                 }
           }
           Views: {
@@ -345,9 +365,12 @@ isOneToOne: false
 "deposer":
 { Args: { "p_campagne": string,"p_chemin": string,"p_demande": string,"p_droit_declare": boolean,"p_presentation": string }; Returns: undefined
                            },
+"depot_note":
+{ Args: { "p_depot": string }; Returns: boolean
+                           },
 "depots_du_boss":
 { Args: { "p_campagne": string }; Returns: {
-              "alerte_manipulation": boolean,"alertes_integrite": Json,"archive_disponible": boolean,"depot_id": string,"participation_id": string,"pseudo": string
+              "alerte_manipulation": boolean,"alertes_integrite": Json,"archive_disponible": boolean,"commentaire_boss": string,"depot_id": string,"jury": Json,"note_boss": number,"note_jury": boolean,"participation_id": string,"pseudo": string,"votes_verrouilles": boolean
             }[]
                            },
 "ecrire_tokens_exacts":
@@ -461,6 +484,15 @@ isOneToOne: false
                            },
 "verifier_reglages":
 { Args: { "p_brief": string,"p_cloture": string,"p_langages": (string)[],"p_max_participants": number,"p_ouverture": string,"p_resultats": string,"p_role_boss": string,"p_theme": string,"p_titre": string,"p_visibilite": string }; Returns: undefined
+                           },
+"verrouiller_votes":
+{ Args: { "p_campagne": string }; Returns: string
+                           },
+"voter":
+{ Args: { "p_campagne": string,"p_commentaire": string,"p_note": number,"p_participation": string }; Returns: Json
+                           },
+"votes_verrouilles":
+{ Args: { "p_campagne": string }; Returns: boolean
                            }
           }
           Enums: {
