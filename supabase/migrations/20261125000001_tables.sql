@@ -96,6 +96,8 @@ create table public.campagne (
   -- E-mail « délibération terminée » au Boss (story 4.7, AD-12) : posé par reserver_envoi seule, avant l'envoi ; null tant que
   -- le Boss n'est pas prévenu.
   fin_prevenue_le timestamptz,
+  -- Publication des résultats (story 5.5) : posée par publier_campagne seule, avec le passage à publiee ; null avant.
+  publiee_le timestamptz,
   constraint campagne_dates_ordre check (ouverture_inscriptions < cloture_depot and cloture_depot < date_resultats),
   -- Jours comptés à l'heure de Paris, comme le formulaire, quel que soit le fuseau de la session (UTC sous PostgREST) :
   -- 30 jours qui traversent le passage à l'heure d'hiver ne deviennent pas 30 jours et 1 heure.
@@ -120,6 +122,8 @@ create table public.participation (
   connaissance_envoi_le timestamptz not null,
   inscrit_le timestamptz not null default now(),
   retire_le timestamptz,
+  -- E-mail de résultats (story 5.5, AD-12) : posé par reserver_resultats seule, avant l'envoi ; null tant que le candidat n'est pas prévenu.
+  resultat_prevenu_le timestamptz,
   constraint participation_unique unique (campagne_id, compte_id),
   constraint participation_retrait check ((etat = 'retire') = (retire_le is not null))
 );
@@ -222,4 +226,16 @@ create table public.vote_boss (
   commentaire text check (char_length(commentaire) between 1 and 1000),
   vote_le timestamptz not null default now(),
   verrouille_le timestamptz
+);
+
+-- Décision du Boss juge (story 5.4, SPECS § 7, AD-9) : un départage ou une disqualification, avec sa justification publique, sur
+-- une participation. Une de chaque type au plus par participation, écrite par enregistrer_decision seule, lue par la vue classement.
+create table public.decision (
+  id uuid primary key default gen_random_uuid(),
+  campagne_id uuid not null references public.campagne on delete cascade,
+  participation_id uuid not null references public.participation on delete cascade,
+  type text not null check (type in ('departage', 'disqualification')),
+  justification text not null check (char_length(justification) between 1 and 1000),
+  decide_le timestamptz not null default now(),
+  constraint decision_unique unique (participation_id, type)
 );

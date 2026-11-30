@@ -122,6 +122,46 @@ pnpm build
   `verrouiller_votes` : campagne `prete`, un vote par dépôt noté par le jury, au moins un vote (**409** sinon) ; pose
   `verrouille_le` sur tous ses votes ; réponse `{ verrouille_le }`. Sur `/boss/[slug]`, un formulaire de vote par dépôt, le bloc
   « Verrouiller mes votes » en `prete`, puis le vote figé et, par agent, verdict, notes par critère et réplique.
+- Répliques (story 5.3, SPECS § 6) : `depots` porte aussi `repliques`, en `prete` seulement, pour le Boss joueur et pour le Boss
+  juge dont les votes sont verrouillés (nul sinon) : un élément par audit terminé `{ audit, jure, replique, masquee }`, sans note,
+  verdict, preuve ni code. `POST /api/boss/[slug]/repliques/[audit]` (corps `{ masquee: booléen }`) : forme uuid (**404**), Boss
+  (**404**), JSON (**415**), corps (**400**), puis `regler_replique` (JWT du Boss) : étape autre que `prete`, Boss juge aux votes
+  non verrouillés, campagne bloquée ou échue, compte non actif : **409** ; audit hors de la campagne ou sans réplique : **404**.
+  Seul `audit.replique_masquee` change (aucune note, aucune régénération) ; réponse `{ masquee }`. Sur `/boss/[slug]`, la section
+  « Relire les répliques » : un bouton Masquer ou Démasquer par réplique.
+- Classement et décisions (story 5.4, SPECS § 7, AD-8) : la vue `classement` ne stocke aucun score. Score des agents = Σ poids ×
+  note / 10 sur `critere` (la note du critère calculé vient de `depot.note_outillage`) ; score final = score des agents (Boss
+  joueur) ou 2/3 × agents + 1/3 × note du Boss × 10 (Boss juge, le tiers est une constante de la vue), arrondi à 0,1 (agents 80
+  et 70, Boss 4 et 9 : 66,7 et 76,7). Un audit en `echec` : statut `echec` (« audit en échec »), ni score ni rang ; un inscrit
+  sans dépôt n'y est pas. Rang partagé à égalité, le départagé passe devant ; `podium` à trois dépôts classés au moins ;
+  un disqualifié est déduit (statut `disqualifie`, sans rang). Droits : `security_invoker = false` et filtre dans la vue, comme
+  `campagne_phase` : seul le Boss de la campagne la lit, en `prete`, et le Boss juge après le verrouillage de ses votes (vote à
+  l'aveugle de la story 5.2 intact) ; après publication (story 5.5), tous, visiteur compris, si la campagne est publique, le Boss et
+  les inscrits seuls si elle est sur invitation. `manipulation` est réservée au Boss juge en `prete` (nulle ensuite, la vue étant
+  publique) ; `notes` porte la note de chaque critère d'un dépôt classé (nulle pour le Boss joueur en `prete` : AD-9). `GET /api/boss/[slug]` porte `classement` (vide hors
+  `prete` et `publiee`, ou avant verrouillage).
+  `POST /api/boss/[slug]/decisions` (corps `{ participation, type: departage | disqualification, justification }`) : Boss (**404**),
+  JSON (**415**), textes (**400**), forme uuid (**404**), puis `enregistrer_decision` (JWT du Boss) : Boss joueur, étape autre que
+  `prete`, votes non verrouillés, campagne bloquée ou échue, compte non actif, justification vide ou de plus de 1 000 caractères,
+  départage sans égalité de score avec un autre dépôt classé, disqualification sans manipulation relevée (`alerte_manipulation`
+  ou `manipulation_detectee` d'un audit terminé), décision déjà prise : **409** ; dépôt hors de la campagne ou sans dépôt : **404**.
+  Une décision de chaque type au plus par dépôt, qui ne se retire pas ; réponse `{ type, justification }`. Sur `/boss/[slug]`,
+  la section « Classement » et ses formulaires de départage et de disqualification.
+- Publication et résultats (story 5.5, SPECS § 7 et § 8, FR28, FR30, AD-9, AD-12) : `POST /api/boss/[slug]/publication` : JSON
+  (**415**), Boss (**404**), puis `publier_campagne` (JWT du Boss, les deux Boss) : `prete` devient `publiee` et la base pose
+  seule `campagne.publiee_le` ; Boss juge aux votes non verrouillés, étape autre que `prete`, campagne bloquée ou échue, compte non
+  actif : **409**. Irréversible. Le site constate la publication et prévient chaque participant : `prevenirResultats`
+  (`server/utils/resultats.ts`, appelée par la route sans attendre, et par le cron `GET /api/cron/conservation` en filet,
+  compteur `resultats_prevenus`) ; `reserver_resultats` pose `participation.resultat_prevenu_le` de chaque participation inscrite,
+  avec un dépôt et une adresse, avant l'envoi (un e-mail perdu plutôt qu'un doublon, comme la story 4.7) et rend l'adresse au seul
+  rôle de service ; l'e-mail (`courrielResultats`) porte un seul lien, vers `/campagnes/[slug]/resultat`. Lectures :
+  `GET /api/campagnes/[slug]/resultat` (session exigée : **401**) lit les vues `mon_entretien` (par juré : verdict, réplique non
+  masquée, notes de ses critères ; puis score final et composantes, note et commentaire du Boss juge, `demande`) et `rapport` (notes
+  par critère, justification, preuves `fichier:ligne`, points forts, pistes ; jamais la détection de manipulation) : le candidat
+  pour son seul dépôt, campagne publiée non bloquée ; tout autre compte, Boss compris, n'a aucune ligne : **404**.
+  `GET /api/campagnes/[slug]/classement` (visiteur compris) : pseudos, scores, notes par critère, rang, décisions et
+  justifications, rien du vote du Boss ni de la manipulation. Pages `/campagnes/[slug]/resultat`, classement sur la page de
+  campagne, bouton « Publier les résultats » sur `/boss/[slug]`.
 - `server/utils/json.ts` : `exigerJson`, **415** pour toute route d'écriture dont le corps n'est pas du JSON.
 - `server/utils/debit.ts` : limite de débit par adresse IP (`limiter`, plafonds dans `PLAFONDS`). L'IP n'est jamais stockée :
   seule son empreinte HMAC-SHA-256 (`NUXT_SECRET_DEBIT`) part à `consommer_debit`. Sans secret ou base injoignable : **503** ;
@@ -132,7 +172,7 @@ pnpm build
   `GET /api/cron/conservation`, appelée chaque jour par le planificateur de Vercel (`vercel.json`) : aucune tâche de
   conservation encore (epic 6) ; elle réveille le jury (`appelerJury`, sans attendre ni échouer avec lui, filet d'AD-7), puis appelle
   `cloturer_cles_expirees` (story 4.6) : toute clé du Boss de plus de 48 h, ou dont la campagne n'est plus en `deliberation`, est
-  clôturée de force (sans effet sous 48 h, revérifié sous le verrou), une campagne en erreur ne bloquant pas les suivantes ; enfin, il prévient le Boss de chaque campagne `prete` pas encore prévenue (`fins_a_prevenir`, `prevenirFin`). Réponse `{ cles_cloturees, echecs, fins_prevenues }`. Le cron étant quotidien, une clé vit au plus 48 h + 24 h.
+  clôturée de force (sans effet sous 48 h, revérifié sous le verrou), une campagne en erreur ne bloquant pas les suivantes ; enfin, il prévient le Boss de chaque campagne `prete` pas encore prévenue (`fins_a_prevenir`, `prevenirFin`). Réponse `{ cles_cloturees, echecs, fins_prevenues, resultats_prevenus }` (story 5.5 : `resultats_a_prevenir`, `prevenirResultats`). Le cron étant quotidien, une clé vit au plus 48 h + 24 h.
 - `server/utils/courriel.ts` : `envoyerCourriel`, envoi d'un e-mail texte signé depuis `code-tank@ybdn.io` ; `courrielFin`, objet et texte de l'e-mail « délibération terminée ».
 - `server/utils/secret.ts` : `SECRET_MIN`, longueur minimale des secrets (32 caractères).
 - `server/utils/session.ts`, `server/utils/publique.ts` : session vérifiée par Auth, lecture anonyme de PostgREST à délai court.
@@ -251,6 +291,12 @@ Trois migrations datées du même jour (AD-13) :
   participation inscrite de la campagne, votes non verrouillés ; crée ou remplace la ligne) et `verrouiller_votes(campagne)` (mêmes
   gardes, `prete`, un vote par dépôt noté, au moins un vote ; pose `verrouille_le` partout). Internes, exécutables par aucun rôle :
   `depot_note(dépôt)` (ni trop gros, un audit terminé par juré) et `votes_verrouilles(campagne)`.
+  Décisions (story 5.4), `authenticated` seul, verrou de la campagne : `enregistrer_decision(campagne, participation, type,
+  justification)` (Boss juge, compte actif, `prete`, campagne vivante, votes verrouillés ; départage d'un dépôt à égalité de score,
+  disqualification d'un dépôt à manipulation relevée) ; table `decision` (une par type et par participation).
+  Publication (story 5.5), `authenticated` seul : `publier_campagne(campagne)` (Boss, campagne vivante, compte actif, `prete`,
+  votes verrouillés du Boss juge ; pose `publiee_le`) ; `reserver_resultats(campagne)` et `resultats_a_prevenir()`, rôle de service
+  seul (posent `participation.resultat_prevenu_le`, rendent adresses et campagnes à prévenir).
   Le déclencheur `campagne_cle_sortie` efface la clé et `cle_fin` à toute sortie de `deliberation` (`prete`, `expiree`), et
   `campagne_cle_suppression` à la suppression de la campagne (Vault n'a pas de clé étrangère).
   Audits écrits par prive (story 4.4, AD-5, AD-6), toutes `for update` sur la campagne et refusées hors `deliberation` :
@@ -301,7 +347,7 @@ Trois migrations datées du même jour (AD-13) :
   `ecrire_tokens_exacts`, `marquer_envoye` et `enregistrer_audit` par le rôle de service seul, `cout_tokens` par aucun
   rôle ; `telechargement` sans politique, ni droit client ni droit du rôle de service (lue par personne depuis le site) ;
   `depots_du_boss` et `journaliser_telechargement` par `authenticated` seul (gardes dans les fonctions) ; `vote_boss` de même,
-  écrite par `voter` et `verrouiller_votes`, `authenticated` seul ; le schéma `vault`
+  écrite par `voter` et `verrouiller_votes`, `authenticated` seul ; `decision` sans politique ni droit direct (écrite par `enregistrer_decision`), vue `classement` en lecture pour `anon` et `authenticated` (filtre dans la vue : Boss en `prete`, public après publication), `enregistrer_decision` et `publier_campagne` par `authenticated` seul, vues `mon_entretien` et `rapport` en lecture pour `authenticated` (le candidat pour son seul dépôt), `reserver_resultats` et `resultats_a_prevenir` par le rôle de service seul ; le schéma `vault`
   est fermé à `anon` et `authenticated`.
 
 Refus par défaut : `anon` et `authenticated` n'écrivent jamais directement dans une table ; les écritures passent par des

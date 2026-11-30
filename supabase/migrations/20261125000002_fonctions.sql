@@ -1436,9 +1436,12 @@ $$;
 -- jury : nul pour le joueur et tant que les votes ne sont pas verrouillés (vote à l'aveugle) ; ensuite, un élément par audit
 -- terminé ({ jure, verdict, replique, notes: [{ cle, libelle, note }] }, critères de critere, la note calculée note_outillage
 -- pour un critère calculé), jamais les preuves, justifications, points forts, pistes ni la détection de manipulation.
+-- repliques (story 5.3, SPECS § 6) : en prete seulement, pour le Boss joueur et pour le Boss juge dont les votes sont verrouillés
+-- (nul sinon) ; un élément par audit terminé ({ audit, jure, replique, masquee }), sans note, verdict, preuve ni code.
 create function public.depots_du_boss(p_campagne uuid)
 returns table (participation_id uuid, depot_id uuid, pseudo text, alerte_manipulation boolean, alertes_integrite jsonb,
-  archive_disponible boolean, note_jury boolean, note_boss integer, commentaire_boss text, votes_verrouilles boolean, jury jsonb)
+  archive_disponible boolean, note_jury boolean, note_boss integer, commentaire_boss text, votes_verrouilles boolean, jury jsonb,
+  repliques jsonb)
 language sql stable security definer set search_path = ''
 as $$
   select p.id, d.id, co.pseudo,
@@ -1465,6 +1468,10 @@ as $$
                 else (select (e ->> 'note')::integer from jsonb_array_elements(a.resultat -> 'criteres') e
                   where e ->> 'cle' = cr.cle limit 1) end) order by cr.poids desc, cr.cle), '[]')
             from public.critere cr where cr.jure = a.jure)) order by a.jure), '[]')
+      from public.audit a where a.depot_id = d.id and a.statut = 'termine') end,
+    case when c.statut = 'prete' and (c.role_boss = 'joueur' or public.votes_verrouilles(c.id)) then (
+      select coalesce(jsonb_agg(jsonb_build_object('audit', a.id, 'jure', a.jure, 'replique', a.resultat ->> 'replique',
+        'masquee', a.replique_masquee) order by a.jure), '[]')
       from public.audit a where a.depot_id = d.id and a.statut = 'termine') end
   from public.campagne c
   join public.participation p on p.campagne_id = c.id and p.etat = 'inscrit'
@@ -1598,4 +1605,287 @@ begin
   where p.id = v.participation_id and p.campagne_id = p_campagne;
   return now();
 end
+$$;
+
+-- Réglage d'une réplique (story 5.3, SPECS § 6, AD-9) : le Boss masque ou démasque la réplique d'un audit terminé d'un dépôt actif
+-- de sa campagne, en prete seulement (le jury a fini), campagne vivante, compte actif ; le Boss juge doit avoir verrouillé ses
+-- votes (il ne lit les répliques qu'ensuite), le Boss joueur non. Seul audit.replique_masquee change : ni note, ni verdict, ni
+-- régénération. Mêmes verrou et gardes de tête que voter. Rend le nouvel état.
+create function public.regler_replique(p_campagne uuid, p_audit uuid, p_masquee boolean)
+returns boolean
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_c public.campagne%rowtype;
+begin
+  select * into v_c from public.campagne where id = p_campagne and boss_id = auth.uid() for update;
+  if not found then
+    raise exception 'Campagne introuvable.' using errcode = 'CT404';
+  end if;
+  if not public.campagne_vivante(p_campagne) then
+    raise exception 'Cette campagne est bloquée ou échue : les répliques ne changent plus.';
+  end if;
+  if not public.compte_actif() then
+    raise exception 'Ton compte n''est pas actif.';
+  end if;
+  if v_c.statut <> 'prete' then
+    raise exception 'Les répliques se relisent une fois la délibération terminée.';
+  end if;
+  if v_c.role_boss = 'juge' and not public.votes_verrouilles(p_campagne) then
+    raise exception 'Verrouille tes votes avant de relire les répliques.';
+  end if;
+  if p_masquee is null then
+    raise exception 'Réglage refusé : masquée ou non.';
+  end if;
+  update public.audit a set replique_masquee = p_masquee
+  from public.depot d join public.participation p on p.id = d.participation_id
+  where a.id = p_audit and a.statut = 'termine' and d.id = a.depot_id and p.campagne_id = p_campagne and p.etat = 'inscrit';
+  if not found then
+    raise exception 'Réplique introuvable.' using errcode = 'CT404';
+  end if;
+  return p_masquee;
+end
+$$;
+
+-- Classement (story 5.4, SPECS § 7, AD-8) : calculé à la lecture, aucun score n'est stocké. Un dépôt par participation inscrite avec
+-- un dépôt actif. statut : classe, echec (un audit en échec : ni score ni rang), non_note (jury pas fini, dépôt trop gros ou vote
+-- manquant), disqualifie (une décision : déduit du classement, plus de rang). Score des agents = Σ poids × note / 10 sur critere (la
+-- note du critère calculé vient de depot.note_outillage) ; score final = agents (Boss joueur) ou agents × 2/3 + note du Boss × 10 × 1/3
+-- (Boss juge ; le tiers est la constante 1/3 ci-dessous), arrondi à 0,1. rang : partagé à égalité, le départage passe devant (le premier départagé d'abord : l'ordre des décisions du Boss compte). podium :
+-- rang 1 à 3 avec trois dépôts classés au moins. a_departager : égalité de score avec un autre dépôt classé, sans départage déjà.
+-- notes (story 5.5) : la note de chaque critère d'un dépôt classé ({ cle, libelle, note }, du plus lourd au plus léger), nulle sinon et
+-- nulle pour le Boss joueur en prete (AD-9 : il ne voit ni notes ni verdicts ; elles s'ouvrent à la publication) ;
+-- elles sont lues une fois (base.criteres, avec le poids) : agents en fait la somme, notes les expose sans le poids.
+-- manipulation : alerte du scan ou manipulation_detectee d'un audit terminé, pour le Boss juge seul et en prete seulement (ce qui
+-- permet la disqualification) : nulle pour tout autre lecteur et après la publication, la vue étant publique.
+-- depot_note et votes_verrouilles y sont recopiés : une vue exécute ses fonctions avec les droits de son lecteur, et ces deux-là
+-- n'en ont aucun.
+-- Droits (security_invoker = false, comme campagne_phase) : la vue filtre elle-même. En prete, le Boss de la campagne seul, et le
+-- Boss juge après verrouillage de ses votes (vote à l'aveugle, story 5.2). Publiée (story 5.5, non bloquée) : tout le monde, anon
+-- compris, si la campagne est publique ; le Boss et les inscrits seuls si elle est sur invitation (comme campagne_phase).
+-- shortcut: la vue calcule toutes les campagnes lisibles avant qu'une route filtre : à restreindre par campagne_id si elles se multiplient.
+create view public.classement with (security_invoker = false) as
+with base as (
+  select c.id as campagne_id, c.slug, c.role_boss, c.statut as statut_campagne, p.id as participation_id, co.pseudo, v.note as note_boss, d.id as depot_id, d.note_outillage,
+    case when exists (select 1 from public.audit a where a.depot_id = d.id and a.statut = 'echec') then 'echec'
+      when not d.trop_gros and (c.role_boss = 'joueur' or v.note is not null) and not exists (select 1 from (select distinct jure from public.critere) j
+        where not exists (select 1 from public.audit a where a.depot_id = d.id and a.jure = j.jure and a.statut = 'termine')) then 'classe'
+      else 'non_note' end as etat,
+    (select coalesce(sum((e ->> 'poids')::integer * (e ->> 'note')::integer), 0) / 10.0 from jsonb_array_elements(n.criteres) e) as agents,
+    n.criteres,
+    exists (select 1 from public.decision x where x.participation_id = p.id and x.type = 'disqualification') as disqualifie,
+    exists (select 1 from public.decision x where x.participation_id = p.id and x.type = 'departage') as departage,
+    (select x.decide_le from public.decision x where x.participation_id = p.id and x.type = 'departage') as departage_le,
+    (select coalesce(jsonb_agg(jsonb_build_object('type', x.type, 'justification', x.justification) order by x.decide_le, x.type), '[]')
+      from public.decision x where x.participation_id = p.id) as decisions,
+    case when c.role_boss = 'juge' and c.statut = 'prete' then d.alerte_manipulation or exists (select 1 from public.audit a
+      where a.depot_id = d.id and a.statut = 'termine' and a.resultat -> 'manipulation_detectee' ->> 'detectee' = 'true') end as manipulation
+  from public.campagne c
+  join public.participation p on p.campagne_id = c.id and p.etat = 'inscrit'
+  join public.depot d on d.participation_id = p.id
+  left join public.compte co on co.id = p.compte_id
+  left join public.vote_boss v on v.participation_id = p.id
+  cross join lateral (select jsonb_agg(jsonb_build_object('cle', cr.cle, 'libelle', cr.libelle, 'poids', cr.poids,
+      'note', case when cr.calcule then d.note_outillage
+        else (select (e ->> 'note')::integer from public.audit a, jsonb_array_elements(a.resultat -> 'criteres') e
+          where a.depot_id = d.id and a.jure = cr.jure and a.statut = 'termine' and e ->> 'cle' = cr.cle limit 1) end)
+      order by cr.poids desc, cr.cle) as criteres from public.critere cr) n
+  where (c.statut = 'prete' and c.boss_id = (select auth.uid()) and (c.role_boss = 'joueur' or exists (select 1 from public.vote_boss vb
+      join public.participation pv on pv.id = vb.participation_id where pv.campagne_id = c.id and vb.verrouille_le is not null)))
+    or (c.statut = 'publiee' and c.bloquee_le is null and (c.visibilite = 'publique' or c.boss_id = (select auth.uid())
+      or exists (select 1 from public.participation pi where pi.campagne_id = c.id and pi.compte_id = (select auth.uid()) and pi.etat = 'inscrit')))
+), calcule as (
+  select b.*, (b.etat = 'classe' and not b.disqualifie) as en_lice,
+    case when b.etat = 'classe' then round(case when b.role_boss = 'juge'
+      then b.agents * (1 - 1.0 / 3) + b.note_boss * 10 * (1.0 / 3) else b.agents end, 1) end as score
+  from base b
+), rangs as (
+  select k.*,
+    case when k.en_lice then rank() over (partition by k.campagne_id, k.en_lice order by k.score desc, k.departage_le asc nulls last) end as rang,
+    count(*) filter (where k.en_lice) over (partition by k.campagne_id) as nb_classes,
+    k.en_lice and not k.departage
+      and count(*) filter (where not k.departage) over (partition by k.campagne_id, k.en_lice, k.score) > 1 as a_departager
+  from calcule k
+)
+select r.campagne_id, r.participation_id, r.pseudo,
+  case when r.disqualifie then 'disqualifie' else r.etat end as statut,
+  case when r.etat = 'classe' then round(r.agents, 1) end as score_agents, r.score, r.rang,
+  coalesce(r.rang <= 3 and r.nb_classes >= 3, false) as podium, r.a_departager, r.departage, r.decisions, r.manipulation,
+  r.slug,
+  case when r.etat = 'classe' and not (r.role_boss = 'joueur' and r.statut_campagne = 'prete') then (select jsonb_agg(e - 'poids' order by i) from jsonb_array_elements(r.criteres) with ordinality t(e, i)) end as notes
+from rangs r;
+
+-- Décision du Boss juge (story 5.4, SPECS § 7, AD-9) : départage d'un dépôt à égalité de score avec un autre dépôt classé, ou
+-- disqualification d'un dépôt où une manipulation a été relevée, avec une justification (espaces de bord retirés, 1 à 1 000
+-- caractères). Boss juge de la campagne, compte actif, prete, campagne vivante, votes verrouillés (il n'a pas vu le classement avant) ;
+-- une décision de chaque type au plus par dépôt. Mêmes verrou et gardes de tête que regler_replique ; la vue classement dit
+-- l'égalité et la manipulation. Rend la décision rangée.
+-- shortcut: une décision ne se retire pas, même avant la publication ; à ouvrir si le besoin se confirme.
+create function public.enregistrer_decision(p_campagne uuid, p_participation uuid, p_type text, p_justification text)
+returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_c public.campagne%rowtype;
+  v_justification text := nullif(btrim(p_justification, E' \t\r\n '), '');
+  v_l public.classement%rowtype;
+begin
+  select * into v_c from public.campagne where id = p_campagne and boss_id = auth.uid() for update;
+  if not found then
+    raise exception 'Campagne introuvable.' using errcode = 'CT404';
+  end if;
+  if v_c.role_boss <> 'juge' then
+    raise exception 'Seul le Boss juge décide.';
+  end if;
+  if not public.campagne_vivante(p_campagne) then
+    raise exception 'Cette campagne est bloquée ou échue : les décisions ne changent plus.';
+  end if;
+  if not public.compte_actif() then
+    raise exception 'Ton compte n''est pas actif.';
+  end if;
+  if v_c.statut <> 'prete' then
+    raise exception 'On décide une fois la délibération terminée.';
+  end if;
+  if not public.votes_verrouilles(p_campagne) then
+    raise exception 'Verrouille tes votes avant de décider.';
+  end if;
+  if p_type is null or p_type not in ('departage', 'disqualification') then
+    raise exception 'Décision refusée : départage ou disqualification.';
+  end if;
+  if v_justification is null then
+    raise exception 'Justification vide : explique ta décision.';
+  end if;
+  if char_length(v_justification) > 1000 then
+    raise exception 'Justification trop longue : 1 000 caractères au plus.';
+  end if;
+  select * into v_l from public.classement where campagne_id = p_campagne and participation_id = p_participation;
+  if not found then
+    raise exception 'Dépôt introuvable.' using errcode = 'CT404';
+  end if;
+  if exists (select 1 from public.decision where participation_id = p_participation and type = p_type) then
+    raise exception 'Cette décision est déjà enregistrée.';
+  end if;
+  if p_type = 'departage' and not v_l.a_departager then
+    raise exception 'Aucune égalité à départager pour ce dépôt.';
+  end if;
+  if p_type = 'disqualification' and not coalesce(v_l.manipulation, false) then
+    raise exception 'Aucune manipulation relevée sur ce dépôt.';
+  end if;
+  -- clock_timestamp() : now() date le début de transaction, et deux décisions sérialisées par le verrou pourraient s'inverser.
+  insert into public.decision (campagne_id, participation_id, type, justification, decide_le)
+  values (p_campagne, p_participation, p_type, v_justification, clock_timestamp());
+  return jsonb_build_object('type', p_type, 'justification', v_justification);
+end
+$$;
+
+-- Publication et résultats (story 5.5, SPECS § 7 et § 8, AD-9, AD-12) ---------------------------------------------------------
+
+-- Publication (story 5.5) : le Boss de la campagne (juge ou joueur) fait passer prete à publiee ; la base pose publiee_le seule.
+-- Mêmes verrou et gardes de tête que regler_replique : campagne vivante, compte actif ; le Boss juge doit avoir verrouillé ses votes
+-- (409 sinon). Irréversible : le classement, les entretiens et les rapports s'ouvrent aux candidats et au public.
+-- shortcut: une campagne échue (date des résultats passée) ne se publie plus, comme les répliques et les décisions ; à ouvrir si un
+-- Boss en retard se présente.
+create function public.publier_campagne(p_campagne uuid)
+returns text
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_c public.campagne%rowtype;
+begin
+  select * into v_c from public.campagne where id = p_campagne and boss_id = auth.uid() for update;
+  if not found then
+    raise exception 'Campagne introuvable.' using errcode = 'CT404';
+  end if;
+  if not public.campagne_vivante(p_campagne) then
+    raise exception 'Cette campagne est bloquée ou échue : les résultats ne se publient plus.';
+  end if;
+  if not public.compte_actif() then
+    raise exception 'Ton compte n''est pas actif.';
+  end if;
+  if v_c.statut <> 'prete' then
+    raise exception 'On publie une fois la délibération terminée.';
+  end if;
+  if v_c.role_boss = 'juge' and not public.votes_verrouilles(p_campagne) then
+    raise exception 'Verrouille tes votes avant de publier.';
+  end if;
+  update public.campagne set statut = 'publiee', publiee_le = now() where id = p_campagne;
+  return 'publiee';
+end
+$$;
+
+-- Entretien du candidat (story 5.5, SPECS § 8) : une ligne par participation du lecteur, sur une campagne publiée non bloquée, pour
+-- son propre dépôt seulement (aucun Boss, aucun autre candidat : la vue filtre sur auth.uid()). jures : un élément par audit terminé
+-- ({ jure, verdict, replique, notes: [{ cle, libelle, note }] }), la réplique nulle si le Boss l'a masquée. Puis le score final et ses
+-- composantes (score_agents, note et commentaire du Boss juge) lus du classement, et la demande du candidat.
+-- shortcut: la vue s'appuie sur classement, qui calcule toutes les campagnes lisibles du lecteur ; à restreindre si elles se multiplient.
+create view public.mon_entretien with (security_invoker = false) as
+select c.id as campagne_id, c.slug, c.titre, p.id as participation_id, k.statut, k.score_agents, k.score, k.rang, k.decisions,
+  case when c.role_boss = 'juge' then v.note end as note_boss, case when c.role_boss = 'juge' then v.commentaire end as commentaire_boss,
+  d.demande,
+  (select coalesce(jsonb_agg(jsonb_build_object('jure', a.jure, 'verdict', a.resultat ->> 'verdict',
+      'replique', case when a.replique_masquee then null else a.resultat ->> 'replique' end,
+      'notes', (select coalesce(jsonb_agg(jsonb_build_object('cle', cr.cle, 'libelle', cr.libelle,
+          'note', case when cr.calcule then d.note_outillage
+            else (select (e ->> 'note')::integer from jsonb_array_elements(a.resultat -> 'criteres') e where e ->> 'cle' = cr.cle limit 1) end)
+          order by cr.poids desc, cr.cle), '[]') from public.critere cr where cr.jure = a.jure)) order by a.jure), '[]')
+    from public.audit a where a.depot_id = d.id and a.statut = 'termine') as jures
+from public.participation p
+join public.campagne c on c.id = p.campagne_id
+join public.depot d on d.participation_id = p.id
+join public.classement k on k.participation_id = p.id
+left join public.vote_boss v on v.participation_id = p.id
+where p.compte_id = (select auth.uid()) and p.etat = 'inscrit' and c.statut = 'publiee' and c.bloquee_le is null;
+
+-- Rapport du candidat (story 5.5, SPECS § 8) : mêmes conditions que mon_entretien, le candidat seul pour son dépôt, jamais un Boss.
+-- jures : un élément par audit terminé ({ jure, criteres: [{ cle, libelle, poids, note, justification, preuves: [{ fichier, ligne,
+-- constat }] }], points_forts, a_ameliorer }) ; le critère calculé a sa note du scan, sans justification ni preuve. Jamais la
+-- détection de manipulation ni la réplique.
+create view public.rapport with (security_invoker = false) as
+select c.id as campagne_id, c.slug, p.id as participation_id,
+  (select coalesce(jsonb_agg(jsonb_build_object('jure', a.jure,
+      'criteres', (select coalesce(jsonb_agg(jsonb_build_object('cle', cr.cle, 'libelle', cr.libelle, 'poids', cr.poids,
+          'note', case when cr.calcule then d.note_outillage else (e.x ->> 'note')::integer end,
+          'justification', e.x ->> 'justification', 'preuves', coalesce(e.x -> 'preuves', '[]'::jsonb)) order by cr.poids desc, cr.cle), '[]')
+        from public.critere cr
+        left join lateral (select x from jsonb_array_elements(a.resultat -> 'criteres') x where x ->> 'cle' = cr.cle limit 1) e on true
+        where cr.jure = a.jure),
+      'points_forts', coalesce(a.resultat -> 'points_forts', '[]'::jsonb), 'a_ameliorer', coalesce(a.resultat -> 'a_ameliorer', '[]'::jsonb))
+      order by a.jure), '[]')
+    from public.audit a where a.depot_id = d.id and a.statut = 'termine') as jures
+from public.participation p
+join public.campagne c on c.id = p.campagne_id
+join public.depot d on d.participation_id = p.id
+where p.compte_id = (select auth.uid()) and p.etat = 'inscrit' and c.statut = 'publiee' and c.bloquee_le is null;
+
+-- E-mail de résultats (story 5.5, AD-12) : pose resultat_prevenu_le sur chaque participation inscrite, avec un dépôt et une adresse,
+-- d'une campagne publiée non bloquée pas encore prévenue, et rend { slug, titre, emails } (adresses lues ici dans auth.users, comme
+-- reserver_envoi) ; null s'il n'y a personne à prévenir. L'UPDATE ... IS NULL est atomique : de deux constats simultanés, chaque
+-- participation n'est rendue qu'à un seul. Le site n'envoie qu'ensuite (un e-mail perdu plutôt qu'un doublon).
+create function public.reserver_resultats(p_campagne uuid)
+returns jsonb
+language sql security definer set search_path = ''
+as $$
+  with m as (
+    update public.participation p set resultat_prevenu_le = now()
+    from public.campagne c
+    where c.id = p_campagne and p.campagne_id = c.id and c.statut = 'publiee' and c.bloquee_le is null
+      and p.etat = 'inscrit' and p.resultat_prevenu_le is null and exists (select 1 from public.depot d where d.participation_id = p.id)
+      and exists (select 1 from auth.users u where u.id = p.compte_id and u.email is not null)
+    returning p.compte_id, c.slug, c.titre
+  )
+  select jsonb_build_object('slug', min(m.slug), 'titre', min(m.titre),
+    'emails', jsonb_agg((select u.email from auth.users u where u.id = m.compte_id)))
+  from m having count(*) > 0
+$$;
+
+-- Cron : les campagnes publiées non bloquées qui ont encore une participation à prévenir (ids seulement, mêmes conditions que
+-- reserver_resultats), que le site réserve une à une.
+create function public.resultats_a_prevenir()
+returns setof uuid
+language sql stable security definer set search_path = ''
+as $$
+  select c.id from public.campagne c where c.statut = 'publiee' and c.bloquee_le is null
+    and exists (select 1 from public.participation p where p.campagne_id = c.id and p.etat = 'inscrit' and p.resultat_prevenu_le is null
+      and exists (select 1 from public.depot d where d.participation_id = p.id)
+      and exists (select 1 from auth.users u where u.id = p.compte_id and u.email is not null))
 $$;

@@ -134,6 +134,26 @@ async function terminer() {
   }
 }
 
+// Publication (story 5.5) : en prête, les deux Boss publient ; le Boss juge doit avoir verrouillé ses votes. Irréversible : les candidats
+// lisent alors leur entretien et leur rapport, et le classement s'ouvre. La base revérifie tout ; le site envoie l'e-mail de résultats.
+async function publier() {
+  if (occupe.value || !confirm('Publier les résultats ? Chaque candidat reçoit un e-mail et lit son entretien et son rapport, le classement s\'ouvre. Tu ne pourras plus revenir en arrière.')) return
+  occupe.value = true
+  annonce.value = ''
+  alerte.value = ''
+  try {
+    await $fetch(`/api/boss/${encodeURIComponent(slug)}/publication`, { method: 'POST', body: {} })
+    await refresh()
+    annonce.value = 'Résultats publiés.'
+    await nextTick()
+    titre.value?.focus()
+  } catch (e) {
+    await echec(e)
+  } finally {
+    occupe.value = false
+  }
+}
+
 // Écran « le jury délibère » (story 4.7) : en délibération avec une clé rangée, la page déclenche le jury et lit la progression à
 // l'ouverture et au bouton Actualiser ; le serveur n'appelle le jury qu'une fois par minute au plus par campagne. Sans clé, l'écran
 // de fin et de relance (story 4.6) reste seul. Un refus 409 (campagne passée à prete entre-temps) relit la page.
@@ -232,7 +252,7 @@ const unDepotNote = computed(() => depotsJuge.value.some((d) => d.note_jury))
 const aucunVote = computed(() => depotsJuge.value.every((d) => d.note_boss === null))
 // Agents dans l'ordre de l'accueil (Sudo, Refacto, Lint, Pitch), celui de NOM_JURE ; la base les rend par ordre alphabétique.
 const ORDRE_JURES = Object.keys(NOM_JURE)
-const juryOrdonne = (jury: AuditJury[]) => [...jury].sort((a, b) => ORDRE_JURES.indexOf(a.jure) - ORDRE_JURES.indexOf(b.jure))
+const juryOrdonne = <T extends { jure: string }>(jury: T[]) => [...jury].sort((a, b) => ORDRE_JURES.indexOf(a.jure) - ORDRE_JURES.indexOf(b.jure))
 // Saisies par participation, remplies des votes rangés à la première lecture ; une relecture n'écrase pas une saisie en cours.
 const saisies = ref<Record<string, { note: string | number; commentaire: string }>>({})
 watch(depotsJuge, (liste) => {
@@ -286,6 +306,60 @@ async function verrouiller() {
     await echec(e)
   } finally {
     occupe.value = false
+  }
+}
+
+// Répliques (story 5.3) : en prête, le Boss joueur et le Boss juge verrouillé relisent celles des agents et masquent ou démasquent
+// chacune ; ni note ni régénération. La base revérifie tout (regler_replique).
+const depotsRepliques = computed(() => (data.value?.depots ?? []).filter((d) => d.repliques?.length))
+const annonceReplique = ref('')
+const reglage = ref('')
+async function regler(d: DepotBoss, r: Replique) {
+  if (reglage.value) return
+  reglage.value = r.audit
+  annonceReplique.value = ''
+  alerte.value = ''
+  try {
+    const { masquee } = await $fetch<{ masquee: boolean }>(`/api/boss/${encodeURIComponent(slug)}/repliques/${r.audit}`, { method: 'POST', body: { masquee: !r.masquee } })
+    // data de useFetch n'est pas profonde (Nuxt 4) : data.value est remplacée.
+    if (data.value) data.value = { ...data.value, depots: data.value.depots.map((x) => x.depot_id === d.depot_id ? { ...x, repliques: x.repliques!.map((y) => y.audit === r.audit ? { ...y, masquee } : y) } : x) }
+    annonceReplique.value = `Réplique de ${NOM_JURE[r.jure] ?? r.jure} (${d.pseudo ?? 'compte supprimé'}) ${masquee ? 'masquée' : 'démasquée'}.`
+  } catch (e) {
+    if ((e as { statusCode?: number }).statusCode === 404) await relire()
+    await echec(e)
+  } finally {
+    reglage.value = ''
+  }
+}
+
+// Classement (story 5.4) : lu de la vue classement, que la base ouvre au Boss juge après le verrouillage. Le Boss juge départage une
+// égalité ou disqualifie une manipulation relevée, avec une justification publique. La base revérifie tout (enregistrer_decision).
+const classement = computed(() => [...(data.value?.classement ?? [])].sort((a, b) => (a.rang ?? 1e9) - (b.rang ?? 1e9) || (a.pseudo ?? '').localeCompare(b.pseudo ?? '')))
+const LIBELLE_STATUT: Record<string, string> = { echec: 'audit en échec', non_note: 'non noté', disqualifie: 'disqualifié' }
+const justifications = reactive<Record<string, string>>({})
+const annonceDecision = ref('')
+const decisionEnCours = ref('')
+const titreClassement = useTemplateRef<HTMLElement>('titreClassement')
+async function decider(l: LigneClassement, type: 'departage' | 'disqualification') {
+  const cle = `${l.participation_id}-${type}`
+  if (decisionEnCours.value) return
+  decisionEnCours.value = cle
+  annonceDecision.value = ''
+  alerte.value = ''
+  try {
+    const envoyee = justifications[cle] ?? ''
+    await $fetch(`/api/boss/${encodeURIComponent(slug)}/decisions`, { method: 'POST', body: { participation: l.participation_id, type, justification: envoyee } })
+    justifications[cle] = ''
+    await relire()
+    // Le formulaire a disparu : le focus passe au titre du classement, l'annonce est lue par la zone role="status".
+    await nextTick()
+    titreClassement.value?.focus()
+    annonceDecision.value = `${type === 'departage' ? 'Départage' : 'Disqualification'} de ${l.pseudo ?? 'compte supprimé'} enregistré.`
+  } catch (e) {
+    if ((e as { statusCode?: number }).statusCode === 404) await relire()
+    await echec(e)
+  } finally {
+    decisionEnCours.value = ''
   }
 }
 
@@ -460,7 +534,6 @@ async function supprimer() {
                     <ul>
                       <li v-for="n in a.notes" :key="n.cle">{{ n.libelle }}&nbsp;: {{ n.note === null ? 'non calculée' : `${n.note}/10` }}</li>
                     </ul>
-                    <blockquote class="replique">{{ a.replique }}</blockquote>
                   </li>
                 </ul>
               </template>
@@ -476,9 +549,68 @@ async function supprimer() {
             <p class="btns"><button class="btn btn--primary" type="button" :aria-disabled="occupe" @click="verrouiller">Verrouiller mes votes</button></p>
           </template>
         </template>
+        <template v-if="depotsRepliques.length && actif">
+          <h2>Relire les répliques</h2>
+          <p>Masque une réplique blessante&nbsp;: elle ne sera pas publiée. Les notes ne changent pas, et rien n'est régénéré.</p>
+          <ul>
+            <li v-for="d in depotsRepliques" :key="d.depot_id">
+              <h3>{{ d.pseudo ?? 'Compte supprimé' }}</h3>
+              <ul>
+                <li v-for="r in juryOrdonne(d.repliques!)" :key="r.audit">
+                  <p><strong>{{ NOM_JURE[r.jure] ?? r.jure }}</strong>{{ r.masquee ? '\u00a0: masquée.' : '\u00a0:' }}</p>
+                  <blockquote class="replique">{{ r.replique }}</blockquote>
+                  <p class="btns"><button class="btn" type="button" :aria-pressed="r.masquee" :aria-disabled="!!reglage" @click="regler(d, r)">{{ r.masquee ? 'Démasquer' : 'Masquer' }}<span class="sr-only"> la réplique de {{ NOM_JURE[r.jure] ?? r.jure }}, {{ d.pseudo ?? 'compte supprimé' }}</span></button></p>
+                </li>
+              </ul>
+            </li>
+          </ul>
+          <p role="status" aria-live="polite">{{ annonceReplique }}</p>
+        </template>
+        <template v-if="classement.length">
+          <h2 ref="titreClassement" tabindex="-1">Classement</h2>
+          <p>Score final&nbsp;: {{ data.role_boss === 'juge' ? 'deux tiers du score des agents, un tiers ta note multipliée par 10' : 'le score des agents' }}. Ex æquo&nbsp;: rang partagé{{ data.role_boss === 'juge' ? ', sauf départage' : '' }}. Pas de podium sous trois dépôts classés.</p>
+          <ol class="classement">
+            <li v-for="l in classement" :key="l.participation_id">
+              <h3 :id="`classe-${l.participation_id}`">{{ l.rang ? `${l.rang}. ` : '' }}{{ l.pseudo ?? 'Compte supprimé' }}{{ l.podium ? ' (podium)' : '' }}</h3>
+              <p v-if="LIBELLE_STATUT[l.statut]"><strong>{{ LIBELLE_STATUT[l.statut] }}</strong></p>
+              <p v-if="l.score !== null">Score {{ l.score }}/100 (agents&nbsp;: {{ l.score_agents }}/100)</p>
+              <ul v-if="l.decisions.length">
+                <li v-for="x in l.decisions" :key="x.type"><strong>{{ x.type === 'departage' ? 'Départagé' : 'Disqualifié' }}</strong>&nbsp;: {{ x.justification }}</li>
+              </ul>
+              <template v-if="data.role_boss === 'juge' && actif && data.statut === 'prete'">
+                <form v-if="l.a_departager" class="form" @submit.prevent="decider(l, 'departage')">
+                  <div class="champ">
+                    <label :for="`departage-${l.participation_id}`">Départager (justification publique)</label>
+                    <textarea :id="`departage-${l.participation_id}`" v-model="justifications[`${l.participation_id}-departage`]" rows="3" required :aria-describedby="`classe-${l.participation_id} aide-decision`" />
+                  </div>
+                  <p class="btns"><button class="btn" type="submit" :aria-disabled="!!decisionEnCours" :aria-describedby="`classe-${l.participation_id}`">Passer devant</button></p>
+                </form>
+                <form v-if="l.manipulation && !l.decisions.some((x) => x.type === 'disqualification')" class="form" @submit.prevent="decider(l, 'disqualification')">
+                  <p><strong>Manipulation relevée</strong> dans ce dépôt.</p>
+                  <div class="champ">
+                    <label :for="`disqualification-${l.participation_id}`">Disqualifier (justification publique)</label>
+                    <textarea :id="`disqualification-${l.participation_id}`" v-model="justifications[`${l.participation_id}-disqualification`]" rows="3" required :aria-describedby="`classe-${l.participation_id} aide-decision`" />
+                  </div>
+                  <p class="btns"><button class="btn btn--danger" type="submit" :aria-disabled="!!decisionEnCours" :aria-describedby="`classe-${l.participation_id}`">Disqualifier</button></p>
+                </form>
+              </template>
+            </li>
+          </ol>
+          <p v-if="data.role_boss === 'juge' && actif" id="aide-decision" class="champ__aide">La justification sera publique, 1&nbsp;000 caractères au plus. Une décision ne se retire pas.</p>
+          <p role="status" aria-live="polite">{{ annonceDecision }}</p>
+        </template>
         <template v-if="data.statut === 'prete'">
           <h2>La délibération est terminée</h2>
           <p>Le jury a rendu ses audits&nbsp;: il reste à relire les répliques et à publier les résultats.</p>
+          <p v-if="data.role_boss === 'juge' && !votesVerrouilles">Verrouille tes votes avant de publier.</p>
+          <template v-else-if="actif">
+            <p>La publication ne se défait pas&nbsp;: chaque candidat reçoit un e-mail et lit son entretien et son rapport, et le classement s'ouvre.</p>
+            <p class="btns"><button class="btn btn--primary" type="button" :aria-disabled="occupe" @click="publier">Publier les résultats</button></p>
+          </template>
+        </template>
+        <template v-else-if="data.statut === 'publiee'">
+          <h2>Les résultats sont publiés</h2>
+          <p>Publiés le {{ data.publiee_le ? dateParis(data.publiee_le) : '' }}. <NuxtLink :to="`/campagnes/${data.slug}`">Voir le classement public</NuxtLink>.</p>
         </template>
         <template v-else-if="data.statut === 'deliberation' && !data.cle_fin && data.compte_actif && !data.bloquee_le">
           <h2>Terminer la délibération</h2>
