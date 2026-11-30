@@ -170,12 +170,13 @@ pnpm build
 - `server/utils/jury.ts` : `appelerJury`, réveil du jury (dépôt privé) par `POST <NUXT_JURY_URL>`, jamais bloquant.
 - `server/utils/conservation.ts` : `verifierCron`, contrôle de `CRON_SECRET` en temps constant (**404** sinon).
   `GET /api/cron/conservation`, appelée chaque jour par le planificateur de Vercel (`vercel.json`) : les tâches de
-  conservation arrivent avec l'epic 6 (expiration et rappel ci-dessous ; l'archivage, la suppression des comptes et la purge des journaux restent à venir) ; elle réveille le jury (`appelerJury`, sans attendre ni échouer avec lui, filet d'AD-7), puis appelle
+  conservation arrivent avec l'epic 6 (expiration, rappel et archivage ci-dessous ; la suppression des comptes inactifs et la purge des journaux restent à venir) ; elle réveille le jury (`appelerJury`, sans attendre ni échouer avec lui, filet d'AD-7), puis appelle
   `cloturer_cles_expirees` (story 4.6) : toute clé du Boss de plus de 48 h, ou dont la campagne n'est plus en `deliberation`, est
-  clôturée de force (sans effet sous 48 h, revérifié sous le verrou), une campagne en erreur ne bloquant pas les suivantes ; enfin, il prévient le Boss de chaque campagne `prete` pas encore prévenue (`fins_a_prevenir`, `prevenirFin`). Réponse `{ cles_cloturees, echecs, fins_prevenues, resultats_prevenus, expirees, expirations_prevenues, rappels_prevenus }` (story 5.5 : `resultats_a_prevenir`, `prevenirResultats` ; epic 6 : compteurs seuls, jamais une donnée personnelle). Le cron étant quotidien, une clé vit au plus 48 h + 24 h.
+  clôturée de force (sans effet sous 48 h, revérifié sous le verrou), une campagne en erreur ne bloquant pas les suivantes ; enfin, il prévient le Boss de chaque campagne `prete` pas encore prévenue (`fins_a_prevenir`, `prevenirFin`). Réponse `{ cles_cloturees, echecs, fins_prevenues, resultats_prevenus, expirees, archivees, expirations_prevenues, rappels_prevenus }` (story 5.5 : `resultats_a_prevenir`, `prevenirResultats` ; epic 6 : compteurs seuls, jamais une donnée personnelle). Le cron étant quotidien, une clé vit au plus 48 h + 24 h.
 - Cycle de vie (epic 6) : le cron, une fois par jour, appelle `expirer_echues()` (story 6.1 : toute campagne non publiée dont
   `date_resultats` est passée, bloquée comprise, passe `expiree`, sa clé du Boss est effacée de Vault, ses audits en vol
-  abandonnés, rien n'est publié). Chaque fonction traite **50 campagnes au plus par
+  abandonnés, rien n'est publié) et `archiver_echues()` (story 6.3 : toute campagne `publiee` depuis plus de 30 jours passe
+  `archivee`, ses résultats restent lisibles : classement, entretiens, rapports). Chaque fonction traite **50 campagnes au plus par
   passage** (le reste attend le suivant) et rend ses compteurs avec les chemins du bucket `depots` (zips, archives filtrées, zips de
   réception) que le cron efface (`effacerObjets`, AD-11) ; les lignes de dépôt restent. Puis il envoie, une seule fois chacun
   (`reserver_envoi` pose la marque avant l'envoi, `server/utils/cycle.ts`) : « campagne expirée » au Boss et aux participants
@@ -309,10 +310,11 @@ Trois migrations datées du même jour (AD-13) :
   Publication (story 5.5), `authenticated` seul : `publier_campagne(campagne)` (Boss, campagne vivante, compte actif, `prete`,
   votes verrouillés du Boss juge ; pose `publiee_le`) ; `reserver_resultats(campagne)` et `resultats_a_prevenir()`, rôle de service
   seul (posent `participation.resultat_prevenu_le`, rendent adresses et campagnes à prévenir).
-  Cycle de vie (stories 6.1 et 6.2), rôle de service seul, jamais `authenticated` : `expirer_campagne(campagne)` (verrou de la
+  Cycle de vie (stories 6.1 à 6.3), rôle de service seul, jamais `authenticated` : `expirer_campagne(campagne)` (verrou de la
   campagne ; `brouillon`, `ouverte`, `deliberation` ou `prete` passent `expiree`, la clé est effacée, les audits en vol abandonnés ;
   rend les chemins à effacer, null si la campagne n'est plus expirable), `expirer_echues()` (cron, 50 au plus, rend
-  `{ expirees, echecs, chemins }`), `rappels_a_prevenir()` et
+  `{ expirees, echecs, chemins }`), `archiver_campagne(campagne)` et `archiver_echues()` (`publiee` passe `archivee`, rend les
+  chemins des dépôts ; les vues `classement`, `mon_entretien` et `rapport` lisent aussi `archivee`), `rappels_a_prevenir()` et
   `expirations_a_prevenir()` (ids, 50 au plus). `campagne` porte `rappel_prevenu_le` et `expiration_prevenue_le`.
   Le déclencheur `campagne_cle_sortie` efface la clé et `cle_fin` à toute sortie de `deliberation` (`prete`, `expiree`), et
   `campagne_cle_suppression` à la suppression de la campagne (Vault n'a pas de clé étrangère).

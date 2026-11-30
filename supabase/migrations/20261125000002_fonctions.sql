@@ -1695,7 +1695,7 @@ $$;
 -- depot_note et votes_verrouilles y sont recopiés : une vue exécute ses fonctions avec les droits de son lecteur, et ces deux-là
 -- n'en ont aucun.
 -- Droits (security_invoker = false, comme campagne_phase) : la vue filtre elle-même. En prete, le Boss de la campagne seul, et le
--- Boss juge après verrouillage de ses votes (vote à l'aveugle, story 5.2). Publiée (story 5.5, non bloquée) : tout le monde, anon
+-- Boss juge après verrouillage de ses votes (vote à l'aveugle, story 5.2). Publiée ou archivée (stories 5.5 et 6.3 : l'archivage n'efface que le code, non bloquée) : tout le monde, anon
 -- compris, si la campagne est publique ; le Boss et les inscrits seuls si elle est sur invitation (comme campagne_phase).
 -- shortcut: la vue calcule toutes les campagnes lisibles avant qu'une route filtre : à restreindre par campagne_id si elles se multiplient.
 create view public.classement with (security_invoker = false) as
@@ -1726,7 +1726,7 @@ with base as (
       order by cr.poids desc, cr.cle) as criteres from public.critere cr) n
   where (c.statut = 'prete' and c.boss_id = (select auth.uid()) and (c.role_boss = 'joueur' or exists (select 1 from public.vote_boss vb
       join public.participation pv on pv.id = vb.participation_id where pv.campagne_id = c.id and vb.verrouille_le is not null)))
-    or (c.statut = 'publiee' and c.bloquee_le is null and (c.visibilite = 'publique' or c.boss_id = (select auth.uid())
+    or (c.statut in ('publiee', 'archivee') and c.bloquee_le is null and (c.visibilite = 'publique' or c.boss_id = (select auth.uid())
       or exists (select 1 from public.participation pi where pi.campagne_id = c.id and pi.compte_id = (select auth.uid()) and pi.etat = 'inscrit')))
 ), calcule as (
   select b.*, (b.etat = 'classe' and not b.disqualifie) as en_lice,
@@ -1868,7 +1868,7 @@ join public.campagne c on c.id = p.campagne_id
 join public.depot d on d.participation_id = p.id
 join public.classement k on k.participation_id = p.id
 left join public.vote_boss v on v.participation_id = p.id
-where p.compte_id = (select auth.uid()) and p.etat = 'inscrit' and c.statut = 'publiee' and c.bloquee_le is null;
+where p.compte_id = (select auth.uid()) and p.etat = 'inscrit' and c.statut in ('publiee', 'archivee') and c.bloquee_le is null;
 
 -- Rapport du candidat (story 5.5, SPECS § 8) : mêmes conditions que mon_entretien, le candidat seul pour son dépôt, jamais un Boss.
 -- jures : un élément par audit terminé ({ jure, criteres: [{ cle, libelle, poids, note, justification, preuves: [{ fichier, ligne,
@@ -1889,7 +1889,7 @@ select c.id as campagne_id, c.slug, p.id as participation_id,
 from public.participation p
 join public.campagne c on c.id = p.campagne_id
 join public.depot d on d.participation_id = p.id
-where p.compte_id = (select auth.uid()) and p.etat = 'inscrit' and c.statut = 'publiee' and c.bloquee_le is null;
+where p.compte_id = (select auth.uid()) and p.etat = 'inscrit' and c.statut in ('publiee', 'archivee') and c.bloquee_le is null;
 
 -- E-mail de résultats (story 5.5, AD-12) : pose resultat_prevenu_le sur chaque participation inscrite, avec un dépôt et une adresse,
 -- d'une campagne publiée non bloquée pas encore prévenue, et rend { slug, titre, emails } (adresses lues ici dans auth.users, comme
@@ -2006,5 +2006,56 @@ begin
     end;
   end loop;
   return jsonb_build_object('expirees', v_n, 'echecs', v_e, 'chemins', to_jsonb(v_tous));
+end
+$$;
+
+-- Archive une campagne publiée (story 6.3, FR32) : publiee devient archivee et la fonction rend les chemins des zips et archives
+-- filtrées de ses dépôts, que l'appelant efface du bucket (AD-11). Pseudos, scores, classement, entretiens et rapports restent
+-- lisibles (les vues classement, mon_entretien et rapport lisent aussi archivee). null si la campagne n'est pas publiée.
+-- shortcut: les lignes depot gardent leurs chemins, désormais vides de fichier ; à revoir si une page doit dire « code effacé ».
+create function public.archiver_campagne(p_campagne uuid)
+returns text[]
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  perform 1 from public.campagne where id = p_campagne and statut = 'publiee' for update;
+  if not found then
+    return null;
+  end if;
+  update public.campagne set statut = 'archivee' where id = p_campagne;
+  return array(
+    select c from public.depot d join public.participation p on p.id = d.participation_id
+      cross join lateral unnest(public.effacer_archives(d)) c where p.campagne_id = p_campagne);
+end
+$$;
+
+-- Cron (story 6.3) : archive les campagnes publiées depuis plus de 30 jours, bloquées comprises (la durée de conservation du code
+-- ne dépend pas de la modération). Même forme que expirer_echues ; rend { archivees, echecs, chemins }.
+create function public.archiver_echues()
+returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_id uuid;
+  v_chemins text[];
+  v_tous text[] := '{}';
+  v_n integer := 0;
+  v_e integer := 0;
+begin
+  for v_id in
+    select id from public.campagne where statut = 'publiee' and publiee_le < now() - interval '30 days'
+    order by publiee_le limit 50 for update skip locked
+  loop
+    begin
+      v_chemins := public.archiver_campagne(v_id);
+      if v_chemins is not null then
+        v_n := v_n + 1;
+        v_tous := v_tous || v_chemins;
+      end if;
+    exception when others then
+      v_e := v_e + 1;
+    end;
+  end loop;
+  return jsonb_build_object('archivees', v_n, 'echecs', v_e, 'chemins', to_jsonb(v_tous));
 end
 $$;

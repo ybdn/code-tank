@@ -1,6 +1,7 @@
-// Cycle de vie (stories 6.1 et 6.2) contre la pile locale et le serveur construit, avec un faux serveur SMTP local (aucun e-mail réel) :
-// le cron expire une campagne échue (archives effacées du vrai bucket, e-mail au Boss et au participant, une fois) et rappelle le
-// Boss 3 jours avant l'échéance (une fois). Le Boss d'une campagne expirée en crée une autre.
+// Cycle de vie (stories 6.1 à 6.3) contre la pile locale et le serveur construit, avec un faux serveur SMTP local (aucun e-mail réel) :
+// le cron expire une campagne échue (clé effacée, archives effacées du vrai bucket, e-mail au Boss et au participant, une fois),
+// rappelle le Boss 3 jours avant l'échéance (une fois), archive une campagne publiée depuis plus de 30 jours (archives effacées,
+// classement toujours lisible). Le Boss d'une campagne expirée en crée une autre.
 import { createServer, type AddressInfo, type Server } from 'node:net'
 import { randomBytes, randomInt, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -95,9 +96,10 @@ const present = async (chemin: string) => (await fetch(`${API}/storage/v1/object
 const dates = (id: string, ouverture: string, cloture: string, resultats: string) =>
   sql(`update public.campagne set ouverture_inscriptions = now() - interval '${ouverture}', cloture_depot = now() - interval '${cloture}', date_resultats = now() + interval '${resultats}' where id = '${id}'`)
 
-let bossA: Membre, candidatA: Membre, bossB: Membre
+let bossA: Membre, candidatA: Membre, bossB: Membre, bossC: Membre, candidatC: Membre
 let expiree: Awaited<ReturnType<typeof campagne>>
 let rappelee: Awaited<ReturnType<typeof campagne>>
+let archivee: Awaited<ReturnType<typeof campagne>>
 
 beforeAll(async () => {
   fauxSmtp = smtp()
@@ -107,8 +109,8 @@ beforeAll(async () => {
     NUXT_SITE_URL: 'https://code-tank.test', NUXT_SMTP_HOST: '127.0.0.1', NUXT_SMTP_PORT: String(port), CRON_SECRET: SECRET_CRON,
   })
   sql('update public.reglage set mode_acces = \'ouvert\'')
-  ;[bossA, candidatA, bossB] = [await membre(), await membre(), await membre()]
-  ;[expiree, rappelee] = [await campagne(bossA, candidatA), await campagne(bossB, candidatA)]
+  ;[bossA, candidatA, bossB, bossC, candidatC] = [await membre(), await membre(), await membre(), await membre(), await membre()]
+  ;[expiree, rappelee, archivee] = [await campagne(bossA, candidatA), await campagne(bossB, candidatA), await campagne(bossC, candidatC)]
   // Les e-mails d'autres fichiers (fin de délibération, résultats) ne sont pas l'objet de ce test.
   sql('update public.campagne set fin_prevenue_le = now() where fin_prevenue_le is null')
   sql('update public.participation set resultat_prevenu_le = now() where resultat_prevenu_le is null')
@@ -161,5 +163,21 @@ describe('cron : expiration (story 6.1)', () => {
     })
     expect(r.statut).toBe(200)
     expect((await fetch(`${serveur.url}/api/campagnes/${expiree.slug}`)).status).toBe(404)
+  })
+})
+
+describe('cron : archivage à 30 jours (story 6.3)', () => {
+  it('publiée depuis 31 jours : archivée, archives effacées, classement toujours lisible', async () => {
+    sql(`update public.campagne set statut = 'deliberation' where id = '${archivee.id}'`)
+    sql(`update public.campagne set statut = 'prete' where id = '${archivee.id}'`)
+    sql(`update public.campagne set statut = 'publiee', publiee_le = now() - interval '31 days' where id = '${archivee.id}'`)
+    const avant = await (await fetch(`${serveur.url}/api/campagnes/${archivee.slug}/classement`)).json() as { pseudo: string }[]
+    expect(avant).toHaveLength(1)
+    expect(await present(archivee.chemin)).toBe(true)
+    expect((await cron()).archivees).toBeGreaterThanOrEqual(1)
+    expect(ligne(`select statut from public.campagne where id = '${archivee.id}'`)).toBe('archivee')
+    expect(await present(archivee.chemin)).toBe(false)
+    expect(await (await fetch(`${serveur.url}/api/campagnes/${archivee.slug}/classement`)).json()).toEqual(avant)
+    expect((await cron()).archivees).toBe(0)
   })
 })

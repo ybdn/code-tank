@@ -535,6 +535,12 @@ isOneToOne: false
 "accepter_depot":
 { Args: { "p_alerte_manipulation": boolean,"p_alertes_integrite": Json,"p_chemin_filtre": string,"p_faits": Json,"p_fichiers_exclus": Json,"p_nb_fichiers": number,"p_nb_tokens_estime": number,"p_note_outillage": number,"p_reception": string,"p_sha256": string }; Returns: (string)[]
                            },
+"archiver_campagne":
+{ Args: { "p_campagne": string }; Returns: (string)[]
+                           },
+"archiver_echues":
+{ Args: Record<PropertyKey, never>; Returns: Json
+                           },
 "audits_termines":
 { Args: { "p_campagne": string }; Returns: boolean
                            },

@@ -608,9 +608,9 @@ async function supprimer() {
             <p class="btns"><button class="btn btn--primary" type="button" :aria-disabled="occupe" @click="publier">Publier les résultats</button></p>
           </template>
         </template>
-        <template v-else-if="data.statut === 'publiee'">
+        <template v-else-if="data.statut === 'publiee' || data.statut === 'archivee'">
           <h2>Les résultats sont publiés</h2>
-          <p>Publiés le {{ data.publiee_le ? dateParis(data.publiee_le) : '' }}. <NuxtLink :to="`/campagnes/${data.slug}`">Voir le classement public</NuxtLink>.</p>
+          <p>Publiés le {{ data.publiee_le ? dateParis(data.publiee_le) : '' }}. <NuxtLink :to="`/campagnes/${data.slug}`">Voir le classement public</NuxtLink>.<template v-if="data.statut === 'archivee'"> La campagne est archivée&nbsp;: le code des candidats est effacé, les résultats restent lisibles.</template></p>
         </template>
         <template v-else-if="data.statut === 'deliberation' && !data.cle_fin && data.compte_actif && !data.bloquee_le">
           <h2>Terminer la délibération</h2>

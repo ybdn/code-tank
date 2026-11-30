@@ -79,4 +79,4 @@ export async function nettoyer() {
 }
 
 // Compteurs du cycle de vie (epic 6) que le cron ajoute à sa réponse : leur valeur dépend des restes d'autres fichiers de test.
-export const COMPTEURS_CYCLE = { expirees: expect.any(Number), expirations_prevenues: expect.any(Number), rappels_prevenus: expect.any(Number) }
+export const COMPTEURS_CYCLE = { expirees: expect.any(Number), archivees: expect.any(Number), expirations_prevenues: expect.any(Number), rappels_prevenus: expect.any(Number) }
