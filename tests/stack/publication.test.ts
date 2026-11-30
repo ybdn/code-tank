@@ -131,6 +131,8 @@ beforeAll(async () => {
     NUXT_SITE_URL: SITE, NUXT_SMTP_HOST: '127.0.0.1', NUXT_SMTP_PORT: String(portSmtp), CRON_SECRET: SECRET_CRON,
   })
   sql('update public.reglage set mode_acces = \'ouvert\'')
+  // Participants de campagnes publiées laissées par un autre fichier : déjà prévenus, hors de ce test (le cron les réserverait).
+  sql('update public.participation set resultat_prevenu_le = now() where resultat_prevenu_le is null')
   ;[bossJuge, bossJoueur, c1, c2] = [await membre(), await membre(), await membre(), await membre()]
   juge = await campagne(bossJuge, 'juge', [c1, c2])
   joueur = await campagne(bossJoueur, 'joueur', [c1])
