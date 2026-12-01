@@ -36,6 +36,7 @@ const connecter = async () => (await connecterGithub()).error && navigateTo('/co
         </div>
         <nav aria-label="Informations légales" class="legal-links">
           <NuxtLink to="/charte">Charte</NuxtLink>
+          <NuxtLink to="/cgu">CGU</NuxtLink>
           <NuxtLink to="/confidentialite">Confidentialité</NuxtLink>
           <NuxtLink to="/mentions-legales">Mentions légales</NuxtLink>
         </nav>

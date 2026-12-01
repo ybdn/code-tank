@@ -21,6 +21,7 @@ describe('pages publiques', () => {
   it.each([
     ['/', 'Affronte notre jury.'],
     ['/charte', 'Charte'],
+    ['/cgu', 'Conditions générales'],
     ['/confidentialite', 'confidentialité'],
     ['/mentions-legales', 'Mentions légales'],
     ['/compte', 'Mon compte'],

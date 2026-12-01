@@ -1,5 +1,7 @@
 # Mentions légales de Code Tank
 
+Version du 2026-12-01 (1er décembre 2026).
+
 Mentions prévues par l'article 1-1 de la loi du 21 juin 2004 pour la confiance dans l'économie numérique (rédaction de 2024), pour un site édité à titre non professionnel.
 
 Site&nbsp;: `code-tank.ybdn.io`

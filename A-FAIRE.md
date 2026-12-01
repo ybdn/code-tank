@@ -4,13 +4,13 @@ Ce qui ne peut pas être fait depuis le code : des décisions, des comptes de pr
 
 Ce qui est déjà rédigé dans le dépôt :
 
-- `content/charte.md`, `content/politique-de-confidentialite.md`, `content/mentions-legales.md` : site perso, édité à titre non professionnel, sans SIREN, adresse ni téléphone ;
-- `docs/registre-des-traitements.md` : registre RGPD (article 30) ;
-- `docs/registre-des-violations.md` : registre et marche à suivre en cas de fuite de données (article 33).
+- `content/charte.md`, `content/cgu.md`, `content/politique-de-confidentialite.md`, `content/mentions-legales.md` : plateforme de défis entre amis, site perso édité à titre non professionnel, sans SIREN, adresse ni téléphone (version du 2026-12-01 : la date de la charte est `VERSION_CHARTE`, `shared/utils/compte.ts`) ;
+- `juridique/registre-des-traitements.md` : registre RGPD (article 30), dans le dépôt privé `code-tank-prive` ;
+- `juridique/registre-des-violations.md` : registre et marche à suivre en cas de fuite de données (article 33), dans le dépôt privé `code-tank-prive`.
 
 ## 1. Décisions à prendre (avant la republication)
 
-- [ ] **Relecture par un avocat : oui ou non.** Pour un projet perso, gratuit et entre proches, elle n'est pas indispensable. Si tu y renonces, demande à Claude de retirer les bandeaux « PROJET, à faire relire par un avocat » des trois textes. Ne les laisse pas indéfiniment.
+- [ ] **Relecture par un avocat : oui ou non.** Pour un projet perso, gratuit et entre proches, elle n'est pas indispensable. Si tu y renonces, demande à Claude de retirer les éventuels bandeaux « PROJET, à faire relire par un avocat » des textes. L'obligation du salarié (charte § 3, CPI L113-9) attend cette relecture : risque accepté en attendant. Ne les laisse pas indéfiniment.
 - [ ] **Conservation des demandes d'exercice des droits.** Le registre (fiche 5) propose de garder une demande et sa réponse jusqu'à la fin de l'année suivante. Valide ou change cette durée.
 
 ## 2. Si des comptes candidats existent déjà en production
@@ -93,5 +93,5 @@ update public.compte set role = 'admin' where lower(pseudo) = lower('<ton-pseudo
 ## 6. En continu
 
 - [ ] Répondre à toute demande sur les données (support@ybdn.io) **sous un mois**.
-- [ ] En cas de fuite de données : suivre `docs/registre-des-violations.md` (notification à la CNIL sous 72 heures si risque).
-- [ ] À chaque nouveau prestataire ou nouvelle donnée collectée : mettre à jour ensemble la politique de confidentialité, la charte si besoin, et le registre des traitements.
+- [ ] En cas de fuite de données : suivre `juridique/registre-des-violations.md` (dépôt `code-tank-prive`) (notification à la CNIL sous 72 heures si risque).
+- [ ] À chaque nouveau prestataire ou nouvelle donnée collectée : mettre à jour ensemble la politique de confidentialité, la charte si besoin, les CGU si besoin, et le registre des traitements (`code-tank-prive/juridique/`).
