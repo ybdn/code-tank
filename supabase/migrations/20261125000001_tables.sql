@@ -121,11 +121,11 @@ create unique index campagne_active_unique on public.campagne (boss_id)
   where statut in ('brouillon', 'ouverte', 'deliberation', 'prete');
 
 -- Participation (SPECS § 13, story 2.3) : écrite par sinscrire et se_desinscrire seulement. Une réinscription après retrait
--- remet la même ligne à inscrit. compte_id devient nul à la suppression du compte (supprimer_compte, story 6.4, décide du reste).
+-- remet la même ligne à inscrit. supprimer_compte (story 6.4) vide tout avant : compte_id passe à nul sur les lignes gardées ; sans elle, supprimer un compte qui a des participations échoue.
 create table public.participation (
   id uuid primary key default gen_random_uuid(),
   campagne_id uuid not null references public.campagne on delete cascade,
-  compte_id uuid references public.compte on delete set null,
+  compte_id uuid references public.compte,
   etat text not null default 'inscrit' check (etat in ('inscrit', 'retire')),
   connaissance_envoi_le timestamptz not null,
   inscrit_le timestamptz not null default now(),

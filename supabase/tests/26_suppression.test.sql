@@ -8,7 +8,7 @@
 -- y : dépôt dans sp, sq et sx (audit en vol).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(40);
+select plan(41);
 
 insert into auth.users (id, email)
 select ('99400000-0000-4000-8000-0000000000' || h)::uuid, h || '@example.org' from unnest(array['b1', 'b2', 'b3', 'b4', 'b5', 'b6', 'a1', 'a2']) h;
@@ -137,6 +137,9 @@ select is_empty($$select statut, score_agents, score, rang, podium, decisions, n
   'scores, rangs, notes, décisions : identiques avant et après');
 select is((select count(*) from public.depot where id in ('99400000-0000-4000-8000-0000000000d4', '99400000-0000-4000-8000-0000000000d6', '99400000-0000-4000-8000-0000000000d8')
   and chemin_stockage is not null), 3::bigint, 'les dépôts de y sont intacts');
+
+-- Sans supprimer_compte, un compte qui a encore une participation ne se supprime pas (pas de ligne « inscrit » sans compte).
+select throws_ok($$delete from auth.users where id = '99400000-0000-4000-8000-0000000000a2'$$, '23503', null, 'compte avec participation : suppression Auth refusée');
 
 -- L'utilisateur Auth part ensuite sans rien casser ni effacer ce qui reste.
 select lives_ok($$delete from auth.users where id = '99400000-0000-4000-8000-0000000000a1'$$, 'l''utilisateur Auth de x se supprime');
