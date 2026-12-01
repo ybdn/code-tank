@@ -190,6 +190,8 @@ select is((select visibilite from public.campagne where slug = 'avenir'), 'invit
 select ok(pg_get_functiondef('public.sinscrire(uuid, boolean, text)'::regprocedure) ~ 'for update', 'sinscrire verrouille la ligne campagne (for update)');
 
 -- Compte supprimé : la ligne reste, compte_id nul ------------------------------------------------------------
+-- Ce que supprimer_compte (story 6.4) fait d'une participation gardée avant la suppression ; sans lui, la suppression échoue.
+update public.participation set compte_id = null where compte_id = '90000000-0000-4000-8000-0000000000a2';
 delete from auth.users where id = '90000000-0000-4000-8000-0000000000a2';
 select results_eq($$select etat from public.participation where campagne_id = current_setting('t.pub')::uuid and compte_id is null$$,
   array['inscrit'], 'compte supprimé : sa ligne reste, compte_id nul');

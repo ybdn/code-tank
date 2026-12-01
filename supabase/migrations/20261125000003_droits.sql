@@ -192,5 +192,90 @@ revoke all on function public.effacer_cle_sortie(), public.audits_termines(uuid)
 -- n'importe quel compte poserait la marque d'une autre campagne et l'e-mail serait perdu).
 revoke all on function public.progression_deliberation(uuid) from public, anon, service_role;
 grant execute on function public.progression_deliberation(uuid) to authenticated;
-revoke all on function public.reserver_envoi(uuid), public.fins_a_prevenir() from public, anon, authenticated;
-grant execute on function public.reserver_envoi(uuid), public.fins_a_prevenir() to service_role;
+revoke all on function public.reserver_envoi(uuid, text), public.fins_a_prevenir() from public, anon, authenticated;
+grant execute on function public.reserver_envoi(uuid, text), public.fins_a_prevenir() to service_role;
+
+-- Archive filtrée et alertes (story 5.1, AD-9) : telechargement sans politique, sans droit client ni droit du rôle de service
+-- (écrite par journaliser_telechargement seule, lue par personne depuis le site). journaliser_telechargement et depots_du_boss :
+-- authenticated seul ; leurs gardes vivent dans les fonctions (Boss, juge, étape, campagne vivante, compte actif, dépôt de la
+-- campagne) : un appel direct par /rest/v1/rpc ne contourne rien.
+alter table public.telechargement enable row level security;
+revoke all on public.telechargement from service_role;
+revoke all on function public.journaliser_telechargement(uuid, uuid), public.depots_du_boss(uuid) from public, anon, service_role;
+grant execute on function public.journaliser_telechargement(uuid, uuid), public.depots_du_boss(uuid) to authenticated;
+-- Votes du Boss juge (story 5.2, AD-9) : vote_boss sans politique, sans droit client ni droit du rôle de service (écrite par voter
+-- et verrouiller_votes seules, lue par depots_du_boss). voter et verrouiller_votes : authenticated seul ; leurs gardes vivent dans
+-- les fonctions (Boss juge, compte actif, étape, campagne vivante, dépôt de la campagne, verrouillage) : un appel direct par
+-- /rest/v1/rpc ne contourne rien. depot_note et votes_verrouilles, internes, ne sont exécutables par aucun rôle.
+alter table public.vote_boss enable row level security;
+revoke all on public.vote_boss from service_role;
+revoke all on function public.voter(uuid, uuid, integer, text), public.verrouiller_votes(uuid) from public, anon, service_role;
+grant execute on function public.voter(uuid, uuid, integer, text), public.verrouiller_votes(uuid) to authenticated;
+revoke all on function public.depot_note(uuid), public.votes_verrouilles(uuid) from public, anon, authenticated, service_role;
+-- Répliques (story 5.3) : regler_replique, authenticated seul ; ses gardes (Boss, compte actif, prete, votes verrouillés du juge)
+-- vivent dans la fonction. Seule audit.replique_masquee change, par elle seule.
+revoke all on function public.regler_replique(uuid, uuid, boolean) from public, anon, service_role;
+grant execute on function public.regler_replique(uuid, uuid, boolean) to authenticated;
+-- Classement et décisions (story 5.4) : decision sans politique ni droit client ni droit du rôle de service (écrite par
+-- enregistrer_decision seule, lue par la vue). classement : lecture pour anon et authenticated, qui ne voient que ce que la vue leur
+-- ouvre (filtre dans la vue, security_invoker = false : le Boss en prete, votes verrouillés du juge ; tous après publication d'une
+-- campagne publique, les inscrits et le Boss d'une campagne sur invitation) ; rien pour le rôle de service. enregistrer_decision :
+-- authenticated seul, gardes dans la fonction.
+alter table public.decision enable row level security;
+revoke all on public.decision from service_role;
+revoke all on public.classement from service_role;
+grant select on public.classement to anon, authenticated;
+revoke all on function public.enregistrer_decision(uuid, uuid, text, text) from public, anon, service_role;
+grant execute on function public.enregistrer_decision(uuid, uuid, text, text) to authenticated;
+-- Publication et résultats (story 5.5) : publier_campagne, authenticated seul (gardes dans la fonction : Boss, vivante, compte
+-- actif, prete, votes verrouillés du juge). mon_entretien et rapport : lecture pour authenticated seul, la vue ne rendant au lecteur
+-- que ses propres participations (jamais un Boss ni un autre candidat) ; rien pour anon ni le rôle de service. reserver_resultats
+-- et resultats_a_prevenir : rôle de service seul, jamais authenticated (PostgREST les exposerait : n'importe quel compte poserait
+-- la marque d'une campagne et les e-mails seraient perdus).
+revoke all on function public.publier_campagne(uuid) from public, anon, service_role;
+grant execute on function public.publier_campagne(uuid) to authenticated;
+revoke all on public.mon_entretien, public.rapport from service_role;
+grant select on public.mon_entretien, public.rapport to authenticated;
+revoke all on function public.reserver_resultats(uuid), public.resultats_a_prevenir() from public, anon, authenticated;
+grant execute on function public.reserver_resultats(uuid), public.resultats_a_prevenir() to service_role;
+
+-- Cycle de vie (epic 6, stories 6.1 à 6.3) : expiration, rappel et archivage, rôle de service seul, jamais authenticated
+-- (PostgREST les exposerait : n'importe quel compte ferait expirer ou archiver une campagne, ou poserait la marque d'un e-mail).
+-- reserver_envoi est dans la section précédente, avec son paramètre de type.
+revoke all on function public.rappels_a_prevenir(), public.expirations_a_prevenir(), public.expirer_campagne(uuid),
+  public.passer_echues(text), public.archiver_campagne(uuid) from public, anon, authenticated;
+grant execute on function public.rappels_a_prevenir(), public.expirations_a_prevenir(), public.expirer_campagne(uuid),
+  public.passer_echues(text), public.archiver_campagne(uuid) to service_role;
+
+-- Purges (story 6.6) : rôle de service seul (PostgREST les exposerait : n'importe quel compte ferait refuser des réceptions ou purger des journaux).
+revoke all on function public.purger_debit(), public.purger_journaux(), public.objets_abandonnes() from public, anon, authenticated;
+grant execute on function public.purger_debit(), public.purger_journaux(), public.objets_abandonnes() to service_role;
+
+-- Suppression de compte et comptes inactifs (stories 6.4 et 6.5) : rôle de service seul, jamais authenticated (PostgREST les
+-- exposerait : n'importe quel compte ferait supprimer celui d'un autre, ou poserait la marque d'un e-mail).
+revoke all on function public.supprimer_compte(uuid), public.reserver_inactivite(uuid), public.inactifs_a_prevenir(),
+  public.inactifs_a_supprimer(), public.reinitialiser_inactivite() from public, anon, authenticated;
+grant execute on function public.supprimer_compte(uuid), public.reserver_inactivite(uuid), public.inactifs_a_prevenir(),
+  public.inactifs_a_supprimer(), public.reinitialiser_inactivite() to service_role;
+
+-- Modération (epic 7) : moderation sans politique ni droit client ni droit du rôle de service (écrite par les RPC admin seules, lue
+-- par personne depuis le site). lister_comptes, faire_entrer, suspendre_compte, retablir_compte, lister_campagnes, bloquer_campagne et debloquer_campagne : authenticated seul, la garde est_admin() vit dans la fonction.
+-- lire_blocage (story 7.4) : authenticated seul aussi, elle ne rend le motif qu'au Boss et aux inscrits.
+alter table public.moderation enable row level security;
+revoke all on public.moderation from service_role;
+revoke all on function public.lister_comptes(text, text), public.faire_entrer(uuid[], text), public.suspendre_compte(uuid, text),
+  public.retablir_compte(uuid, text), public.lister_campagnes(text), public.bloquer_campagne(uuid, text), public.debloquer_campagne(uuid, text),
+  public.lire_blocage(text) from public, anon, service_role;
+grant execute on function public.lister_comptes(text, text), public.faire_entrer(uuid[], text), public.suspendre_compte(uuid, text),
+  public.retablir_compte(uuid, text), public.lister_campagnes(text), public.bloquer_campagne(uuid, text), public.debloquer_campagne(uuid, text),
+  public.lire_blocage(text) to authenticated;
+
+-- Signalements (story 7.1) : chaque compte lit les siens et rien d'autre ; aucune écriture directe, pas même du rôle de service :
+-- signaler (compte actif, limite de débit par compte), lister_signalements et traiter_signalement (est_admin() dans la fonction),
+-- authenticated seul.
+alter table public.signalement enable row level security;
+revoke all on public.signalement from service_role;
+grant select on public.signalement to authenticated;
+create policy signalement_lecture on public.signalement for select to authenticated using (auteur_id = (select auth.uid()));
+revoke all on function public.signaler(uuid, text), public.lister_signalements(), public.traiter_signalement(uuid, text) from public, anon, service_role;
+grant execute on function public.signaler(uuid, text), public.lister_signalements(), public.traiter_signalement(uuid, text) to authenticated;

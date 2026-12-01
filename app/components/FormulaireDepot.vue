@@ -65,9 +65,9 @@ async function soumettre() {
       <p v-if="erreurs.droit" id="err-droit" class="champ__erreur">{{ erreurs.droit }}</p>
     </div>
 
-    <!-- shortcut: la phrase sur ce qu'Anthropic fait des données et le nom de l'entité Anthropic (Ireland, Limited ou PBC) arrivent avec la story 8.2. -->
     <p class="avis">
-      Ton code et ta présentation seront envoyés au compte Anthropic de {{ bossPseudo }}, avec sa clé API, pour l'audit du jury.
+      Ton code et ta présentation seront envoyés au compte Anthropic de {{ bossPseudo }}, avec sa clé API, pour l'audit du jury. Anthropic les traite pour le compte du Boss, selon ses conditions commerciales&nbsp;;
+      si le Boss a rejoint le «&nbsp;Development Partner Program&nbsp;» d'Anthropic, ils peuvent servir à l'entraînement de ses modèles.
       Code Tank les efface 30 jours après la publication des résultats. Ne laisse dans ton archive aucun secret ni code
       confidentiel, et ne dépose que du code que tu as le droit de déposer (case ci-dessus). Pour exercer tes droits&nbsp;:
       <a href="mailto:support@ybdn.io">support@ybdn.io</a>.

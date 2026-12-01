@@ -4,6 +4,7 @@
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 import { randomBytes, randomInt } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
+import { expect } from 'vitest'
 
 const racine = fileURLToPath(new URL('../..', import.meta.url))
 export const statut = JSON.parse(execFileSync('pnpm', ['exec', 'supabase', 'status', '-o', 'json'], { cwd: racine, stdio: ['ignore', 'pipe', 'ignore'] }).toString())
@@ -72,7 +73,11 @@ export async function connexion(u: Utilisateur) {
 export const lireCompte = async (jeton: string) =>
   (await fetch(`${API}/rest/v1/compte?select=id,github_id,pseudo,version_charte,role,etat`, { headers: { apikey: statut.ANON_KEY, authorization: `Bearer ${jeton}` } })).json()
 
-// Supprime les utilisateurs créés ; leur compte suit (cascade).
+// Supprime les utilisateurs créés ; leur compte suit (cascade). Leurs participations partent d'abord : compte_id n'a pas de on delete.
 export async function nettoyer() {
+  if (crees.length) sql(`delete from public.participation where compte_id in (${crees.map((i) => `'${i}'`).join(', ')})`)
   for (const id of crees.splice(0)) await fetch(`${API}/auth/v1/admin/users/${id}`, { method: 'DELETE', headers: service })
 }
+
+// Compteurs du cycle de vie (epic 6) que le cron ajoute à sa réponse : leur valeur dépend des restes d'autres fichiers de test.
+export const COMPTEURS_CYCLE = { expirees: expect.any(Number), archivees: expect.any(Number), expirations_prevenues: expect.any(Number), rappels_prevenus: expect.any(Number), comptes_prevenus: expect.any(Number), comptes_supprimes: expect.any(Number), debit_purge: expect.any(Number), journaux_purges: expect.any(Number), receptions_refusees: expect.any(Number) }

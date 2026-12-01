@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { courrielFin } from '../../server/utils/courriel'
+import { courrielFin, courrielResultats } from '../../server/utils/courriel'
 
 describe('e-mail « délibération terminée »', () => {
   it('objet préfixé, tutoiement, lien direct vers l\'espace du Boss sans paramètre', () => {
@@ -17,5 +17,16 @@ describe('e-mail « délibération terminée »', () => {
   it('une URL du site terminée par / ne donne pas de double slash', () => {
     expect(courrielFin('https://code-tank.ybdn.io/', 's', 'T').texte).toContain('https://code-tank.ybdn.io/boss/s')
     expect(courrielFin('https://code-tank.ybdn.io/', 's', 'T').texte).not.toContain('//boss')
+  })
+})
+
+describe('e-mail « résultats publiés »', () => {
+  it('objet préfixé, un seul lien vers la page de résultats, sans paramètre ni double slash', () => {
+    const { sujet, texte } = courrielResultats('https://code-tank.ybdn.io/', 'mon-defi', 'Mon défi')
+    expect(sujet).toBe('Code Tank — Mon défi : les résultats sont publiés')
+    expect(texte.match(/https?:\/\/\S+/g)).toEqual(['https://code-tank.ybdn.io/campagnes/mon-defi/resultat'])
+  })
+  it('un titre à retours à la ligne ne casse pas l\'objet', () => {
+    expect(courrielResultats('https://x.test', 's', 'A\r\nBcc: autre@example.org').sujet).not.toMatch(/[\r\n]/)
   })
 })

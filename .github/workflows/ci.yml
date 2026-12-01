@@ -35,6 +35,8 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Port de la base (54422) hors de la plage éphémère, comme pour la pile ci-dessous.
+      - run: sudo sysctl -w net.ipv4.ip_local_port_range="61000 65000"
       - run: pnpm db:start
       - run: pnpm db:reset
       - run: pnpm db:test
@@ -50,6 +52,8 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Les ports Supabase (54420-54422) sont dans la plage éphémère par défaut (32768-60999) : une connexion sortante peut les prendre.
+      - run: sudo sysctl -w net.ipv4.ip_local_port_range="61000 65000"
       - run: pnpm stack:start
       - run: pnpm test:stack
       - run: pnpm stack:stop

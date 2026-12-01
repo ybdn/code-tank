@@ -158,10 +158,13 @@ main:focus { outline: none; }
   .legal .toc a:hover { color: var(--ink); text-decoration: underline; }
   .legal > :last-child { grid-column: 2; }
 }
-.legal .tbl { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; }
-.legal table { width: 100%; border-collapse: collapse; text-align: left; min-width: 34rem; }
-.legal :is(th, td) { padding: 12px 16px; vertical-align: top; border-bottom: 1px solid var(--line); }
-.legal tr:last-child td { border-bottom: 0; }
+.legal .tbl, .admin .tbl { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; }
+.legal table, .admin table { width: 100%; border-collapse: collapse; text-align: left; min-width: 34rem; }
+.legal :is(th, td), .admin :is(th, td) { padding: 12px 16px; vertical-align: top; border-bottom: 1px solid var(--line); }
+.legal tr:last-child td, .admin tr:last-child :is(th, td) { border-bottom: 0; }
+
+.admin .form { max-width: none; }
+.admin td input[type=checkbox], .admin th input[type=checkbox] { width: 24px; height: 24px; accent-color: var(--accent); }
 
 .footer { border-top: 1px solid var(--line); padding-block: 32px; color: var(--muted); }
 .footer__bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px 32px; }
@@ -178,7 +181,7 @@ main:focus { outline: none; }
 .champ label { font-weight: 600; }
 .champ__aide { margin: 0; color: var(--muted); font-size: .9rem; }
 .champ__erreur { margin: 0; color: var(--danger); font-weight: 600; }
-.champ :is(input:not([type=checkbox]), textarea) { width: 100%; min-height: 44px; padding: 10px 14px; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--muted); border-radius: 8px; }
+.champ :is(input:not([type=checkbox]), textarea, select) { width: 100%; min-height: 44px; padding: 10px 14px; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--muted); border-radius: 8px; }
 /* Sélecteur qualifié par l'élément : sans lui, la règle du dessus (plus spécifique) gardait la bordure grise des champs fautifs et figés. */
 .champ :is(input, textarea, select)[aria-invalid="true"] { border-color: var(--danger); border-width: 2px; }
 .champ :is(input, textarea)[readonly] { color: var(--muted); border-style: dashed; }
@@ -205,6 +208,12 @@ button.btn--primary { background: var(--accent); color: var(--accent-ink); }
 .dates { display: grid; gap: 12px; margin: 0; max-width: 40rem; }
 .dates dt { color: var(--muted); font-size: .9rem; }
 .dates dd { margin: 0; overflow-wrap: anywhere; }
+/* Alertes d'intégrité (story 5.1) : chemins de fichiers longs, sans espace. */
+.alerte { overflow-wrap: anywhere; }
+/* Vote et jury (story 5.2) : commentaire et réplique gardent leurs retours à la ligne, sans déborder. */
+.commentaire, .replique { white-space: pre-line; overflow-wrap: anywhere; }
+.replique { margin: 8px 0 0; padding-left: 12px; border-left: 3px solid var(--line); }
+.form--vote { gap: 16px; margin-bottom: 24px; }
 .empreinte { font-family: var(--font-display); font-size: .85rem; }
 .groupe { border: 0; padding: 0; margin: 0; min-width: 0; }
 .groupe legend { padding: 0; font-weight: 600; }

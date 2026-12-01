@@ -17,7 +17,7 @@ export type CampagneBoss = {
   id: string; slug: string; titre: string; theme: string; brief: string; langages: string[]
   visibilite: 'publique' | 'invitation'; role_boss: 'juge' | 'joueur'; max_participants: number
   ouverture_inscriptions: string; cloture_depot: string; date_resultats: string
-  statut: string; regles_figees_le: string | null; bloquee_le: string | null; cree_le: string
+  statut: string; regles_figees_le: string | null; bloquee_le: string | null; motif_blocage: string | null; cree_le: string
   // Lien secret d'une campagne sur invitation (story 2.4), nul pour une publique : lu par le Boss seul.
   jeton_invitation: string | null
   // Compte de l'appelant actif : sinon, ni réglage ni suppression.
@@ -28,7 +28,61 @@ export type CampagneBoss = {
   plafond_usd: number | null; lancements: number; cle_fin: string | null
   // E-mail « délibération terminée » (story 4.7) : posé à l'envoi, null avant.
   fin_prevenue_le: string | null
+  // Publication des résultats (story 5.5) : posée par la base avec le passage à publiee, nulle avant.
+  publiee_le: string | null
+  // Dépôts (story 5.1, depots_du_boss) : en délibération ou prête ; alertes et archive pour le Boss juge seul, nulles pour le joueur.
+  depots: DepotBoss[]
+  // Classement (story 5.4) : en prête, pour le Boss joueur et le Boss juge verrouillé ; vide sinon.
+  classement: LigneClassement[]
 }
+// Résultats d'un candidat (story 5.5, vues mon_entretien et rapport, route /api/campagnes/[slug]/resultat) : l'entretien avec le jury,
+// puis le rapport. Une réplique masquée par le Boss est nulle. Les preuves sont des fichier:ligne.
+export type EntretienJure = { jure: string; verdict: 'convaincu' | 'pas_convaincu'; replique: string | null; notes: { cle: string; libelle: string; note: number | null }[] }
+export type Entretien = {
+  campagne_id: string; slug: string; titre: string; participation_id: string; statut: LigneClassement['statut']
+  score_agents: number | null; score: number | null; rang: number | null; decisions: LigneClassement['decisions']
+  note_boss: number | null; commentaire_boss: string | null; demande: string | null; jures: EntretienJure[]
+}
+export type Preuve = { fichier: string; ligne: number; constat: string }
+export type RapportJure = {
+  jure: string; points_forts: string[]; a_ameliorer: string[]
+  criteres: { cle: string; libelle: string; poids: number; note: number | null; justification: string | null; preuves: Preuve[] }[]
+}
+export type Rapport = { campagne_id: string; slug: string; participation_id: string; jures: RapportJure[] }
+export type Resultat = { entretien: Entretien; rapport: Rapport }
+// Une ligne du classement public d'une campagne publiée : rien du Boss juge (ni manipulation, ni vote).
+export type LigneClassementPublique = Pick<LigneClassement, 'participation_id' | 'pseudo' | 'statut' | 'score_agents' | 'score' | 'rang' | 'podium' | 'decisions'>
+  & { notes: { cle: string; libelle: string; note: number | null }[] | null }
+
+// Une ligne de la vue classement : statut classe, echec (audit en échec), non_note ou disqualifie ; score et rang nuls hors classe.
+// manipulation : pour le Boss juge seul. Les décisions portent leur justification (publique).
+export type LigneClassement = {
+  participation_id: string; pseudo: string | null; statut: 'classe' | 'echec' | 'non_note' | 'disqualifie'
+  score_agents: number | null; score: number | null; rang: number | null; podium: boolean; a_departager: boolean; departage: boolean
+  manipulation: boolean | null; decisions: { type: 'departage' | 'disqualification'; justification: string }[]
+  // Note de chaque critère (story 5.5), nulle hors des dépôts classés.
+  notes: { cle: string; libelle: string; note: number | null }[] | null
+}
+// Alertes d'intégrité regroupées par type (depots_du_boss) : nombre de fichiers et cinq exemples au plus.
+export type AlerteIntegrite = { type: string; nb: number; exemples: { fichier: string; ligne?: number }[] }
+export type DepotBoss = {
+  participation_id: string; depot_id: string; pseudo: string | null
+  alerte_manipulation: boolean | null; alertes_integrite: AlerteIntegrite[] | null; archive_disponible: boolean | null
+  // Vote (story 5.2), pour le Boss juge seul : dépôt noté par le jury (son vote y est exigé au verrouillage), sa note et son
+  // commentaire, votes verrouillés ; puis, une fois verrouillés seulement, les résultats du jury (nuls avant : vote à l'aveugle).
+  note_jury: boolean | null; note_boss: number | null; commentaire_boss: string | null; votes_verrouilles: boolean | null
+  jury: AuditJury[] | null
+  // Répliques (story 5.3), en prete pour le Boss joueur et pour le Boss juge verrouillé ; nul sinon.
+  repliques: Replique[] | null
+}
+export type Replique = { audit: string; jure: string; replique: string; masquee: boolean }
+// Un audit terminé, tel que le Boss juge le lit après le verrouillage : jamais les preuves, points forts ni pistes.
+export type AuditJury = {
+  jure: string; verdict: 'convaincu' | 'pas_convaincu'; replique: string
+  notes: { cle: string; libelle: string; note: number | null }[]
+}
+export const NOM_JURE: Record<string, string> = { sudo: 'Sudo', refacto: 'Refacto', lint: 'Lint', pitch: 'Pitch' }
+export const VERDICT: Record<string, string> = { convaincu: 'Convaincu', pas_convaincu: 'Pas convaincu' }
 
 // Progression du jury (story 4.7, progression_deliberation) : audits par statut et coût cumulé en dollars.
 export type Progression = { termines: number; en_cours: number; echecs: number; a_envoyer: number; cout_usd: number }

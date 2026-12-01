@@ -269,12 +269,16 @@ declare
   v_slug text;
   v_contrainte text;
 begin
-  if not public.compte_actif() then
+  -- Verrou partagé sur le compte de l'appelant : une suspension (for update) qui se valide en même temps attend la fin de la
+  -- création et expire aussi la nouvelle campagne, au lieu de la laisser en brouillon sous un Boss suspendu.
+  perform 1 from public.compte where id = auth.uid() and etat = 'actif' for share;
+  if not found then
     raise exception 'Seul un compte actif crée une campagne.';
   end if;
   perform public.verifier_reglages(p_titre, p_theme, p_brief, p_langages, p_visibilite, p_role_boss, p_max_participants,
     p_ouverture_inscriptions, p_cloture_depot, p_date_resultats);
-  update public.campagne set statut = 'expiree'
+  -- Son Boss le sait (il en crée une autre) et un brouillon n'a ni participant ni fichier : expiration_prevenue_le évite l'e-mail.
+  update public.campagne set statut = 'expiree', expiration_prevenue_le = now()
   where boss_id = auth.uid() and statut = 'brouillon' and bloquee_le is null and now() > date_resultats;
   -- shortcut: translittération latin-1 seulement (œ, æ, ß, ł, š… deviennent un tiret), passer à unaccent si les titres l'exigent.
   v_base := trim(both '-' from left(trim(both '-' from regexp_replace(
@@ -415,7 +419,7 @@ create view public.campagne_calculee with (security_invoker = false) as
 select c.id, c.slug, c.titre, c.theme, c.brief, c.langages, c.visibilite, c.role_boss, c.max_participants,
   c.ouverture_inscriptions, c.cloture_depot, c.date_resultats, c.statut,
   -- Calculé, jamais stocké (story 2.3) : la vue lit participation avec les droits de son propriétaire.
-  -- shortcut: une participation dont le compte est supprimé garde sa place ; la story 6.4 (suppression de compte, AD-11) la retire.
+  -- Une participation à une campagne non publiée disparaît avec son compte (supprimer_compte, story 6.4) : la place se libère.
   c.max_participants - (select count(*) from public.participation p where p.campagne_id = c.id and p.etat = 'inscrit')::integer
     as places_restantes,
   case
@@ -424,10 +428,10 @@ select c.id, c.slug, c.titre, c.theme, c.brief, c.langages, c.visibilite, c.role
     when now() < c.cloture_depot then 'inscriptions'
     else 'depots_clos'
   end as phase,
-  b.pseudo as boss_pseudo,
+  coalesce(b.pseudo, 'compte supprimé') as boss_pseudo,
   c.boss_id, c.jeton_invitation
 from public.campagne c
-join public.compte b on b.id = c.boss_id
+left join public.compte b on b.id = c.boss_id
 where c.bloquee_le is null and c.statut not in ('brouillon', 'expiree');
 
 -- Campagne vue du public : la visibilité se tient ici et nulle part ailleurs. Visible : publique, ou dont l'appelant est le
@@ -540,8 +544,7 @@ begin
   end if;
   -- Une réception refusée ne survit pas au départ : sa présentation reviendrait à la réinscription. Son zip est effacé par
   -- prive au refus (story 3.4).
-  -- shortcut: si cet effacement a échoué, le zip reste dans le bucket sans ligne qui le cite, jusqu'à objets_abandonnes
-  -- (AD-11, epic 6).
+  -- Si cet effacement a échoué, objets_abandonnes (story 6.6) rend le zip resté au bucket.
   delete from public.reception r using public.participation p
   where p.id = r.participation_id and p.campagne_id = p_campagne and p.compte_id = auth.uid();
 end
@@ -651,8 +654,8 @@ $$;
 -- porté par une réception ou un dépôt est refusé. Textes rognés de leurs blancs de bord ; demande vide : aucune. Le premier
 -- dépôt de la campagne fige ses règles et le rôle du Boss. Exécutable par authenticated (PostgREST l'expose) : toutes les
 -- règles vivent ici, limite de débit par compte comprise.
--- shortcut: l'archive d'une réception refusée est effacée par prive au refus ; si cet effacement a échoué, elle reste dans le
--- bucket une fois la réception remplacée, jusqu'à objets_abandonnes (AD-11, epic 6).
+-- L'archive d'une réception refusée est effacée par prive au refus ; si cet effacement a échoué, objets_abandonnes (story 6.6)
+-- la rend une fois la réception remplacée.
 create function public.deposer(p_campagne uuid, p_chemin text, p_presentation text, p_demande text, p_droit_declare boolean)
 returns void
 language plpgsql security definer set search_path = ''
@@ -860,7 +863,8 @@ declare
   c_tokens_sortie constant numeric := 15000; -- par juré, réflexion comprise
 begin
   -- current_user vaut le propriétaire sous security definer : le rôle posé par PostgREST (set local role) se lit dans 'role'.
-  if current_setting('role') <> 'service_role' and not public.est_boss(p_campagne) then
+  if (current_setting('role') <> 'service_role' and not public.est_boss(p_campagne))
+    or exists (select 1 from public.campagne where id = p_campagne and statut = 'expiree') then
     raise exception 'Campagne introuvable.' using errcode = '42501';
   end if;
   -- Avant la clôture, la somme suivie dépôt après dépôt donnerait au Boss la taille du code de chaque concurrent, qu'il ne
@@ -890,7 +894,8 @@ returns numeric
 language plpgsql stable security definer set search_path = ''
 as $$
 begin
-  if current_setting('role') <> 'service_role' and not public.est_boss(p_campagne) then
+  if (current_setting('role') <> 'service_role' and not public.est_boss(p_campagne))
+    or exists (select 1 from public.campagne where id = p_campagne and statut = 'expiree') then
     raise exception 'Campagne introuvable.' using errcode = '42501';
   end if;
   return (select coalesce(sum(a.cout_usd), 0) from public.audit a join public.depot d on d.id = a.depot_id
@@ -1365,7 +1370,7 @@ returns jsonb
 language plpgsql stable security definer set search_path = ''
 as $$
 begin
-  if not public.est_boss(p_campagne) then
+  if not public.est_boss(p_campagne) or exists (select 1 from public.campagne where id = p_campagne and statut = 'expiree') then
     raise exception 'Campagne introuvable.' using errcode = '42501';
   end if;
   return (select jsonb_build_object(
@@ -1379,20 +1384,52 @@ begin
 end
 $$;
 
--- Réservation de l'e-mail « délibération terminée » (AD-12) : pose fin_prevenue_le si la campagne est prete, non bloquée, pas
--- encore prévenue et si son Boss a une adresse, et rend ce qu'il faut à l'envoi (slug, titre, adresse du Boss, lue ici dans
--- auth.users : aucune lecture séparée qui pourrait échouer après la marque) ; null pour tout autre appelant. L'UPDATE ... WHERE
--- ... IS NULL est atomique : de deux constats simultanés, un seul obtient la ligne. Le site n'envoie qu'ensuite (un e-mail perdu
--- plutôt qu'un doublon). Bloquée : rien n'est réservé.
--- shortcut: une campagne débloquée après coup redevient réservable (fins_a_prevenir la relistera) ; à trancher avec la story 7.4.
-create function public.reserver_envoi(p_campagne uuid)
+-- Réservation d'un e-mail du cycle de vie (AD-12) : pose la marque du type demandé et rend ce qu'il faut à l'envoi (adresses lues
+-- ici dans auth.users : aucune lecture séparée qui pourrait échouer après la marque) ; null pour tout autre appelant. L'UPDATE ...
+-- WHERE ... IS NULL est atomique : de deux constats simultanés, un seul obtient la ligne. Le site n'envoie qu'ensuite (un e-mail
+-- perdu plutôt qu'un doublon).
+-- 'fin' (story 4.7) : délibération terminée, fin_prevenue_le ; campagne prete non bloquée dont le Boss a une adresse ;
+--   rend { slug, titre, email }.
+-- 'rappel' (story 6.2) : rappel_prevenu_le ; campagne ouverte, deliberation ou prete non bloquée, dont l'échéance tombe dans moins
+--   de 3 jours (pas encore passée) et dont le Boss a une adresse ; rend { slug, titre, email, date_resultats, etape } où etape
+--   vaut lancer (ouverte), deliberation, voter (prete, Boss juge sans vote verrouillé) ou publier.
+-- 'expiration' (story 6.1) : expiration_prevenue_le ; campagne expiree ; rend { slug, titre, boss, candidats } (adresses, vides si
+--   le compte n'a plus d'adresse : la marque est posée quand même, rien ne reste à réserver) ; candidats = participants inscrits
+--   hors Boss.
+-- Une campagne bloquée n'est jamais réservée : débloquée (story 7.4), elle redevient réservable à son prochain passage, et le Boss reçoit
+-- alors l'e-mail attendu (fin, rappel encore dans sa fenêtre) plutôt que de le perdre. Voulu : aucune marque n'est posée pendant le blocage.
+create function public.reserver_envoi(p_campagne uuid, p_type text default 'fin')
 returns jsonb
-language sql security definer set search_path = ''
+language plpgsql security definer set search_path = ''
 as $$
-  update public.campagne set fin_prevenue_le = now()
-  where id = p_campagne and statut = 'prete' and fin_prevenue_le is null and bloquee_le is null
-    and exists (select 1 from auth.users u where u.id = boss_id and u.email is not null)
-  returning jsonb_build_object('slug', slug, 'titre', titre, 'email', (select u.email from auth.users u where u.id = boss_id))
+declare
+  v jsonb;
+begin
+  if p_type = 'fin' then
+    update public.campagne set fin_prevenue_le = now()
+    where id = p_campagne and statut = 'prete' and fin_prevenue_le is null and bloquee_le is null
+      and exists (select 1 from auth.users u where u.id = boss_id and u.email is not null)
+    returning jsonb_build_object('slug', slug, 'titre', titre, 'email', (select u.email from auth.users u where u.id = boss_id)) into v;
+  elsif p_type = 'rappel' then
+    update public.campagne c set rappel_prevenu_le = now()
+    where c.id = p_campagne and c.statut in ('ouverte', 'deliberation', 'prete') and c.rappel_prevenu_le is null and c.bloquee_le is null
+      and now() <= c.date_resultats and now() > c.date_resultats - interval '3 days'
+      and exists (select 1 from auth.users u where u.id = c.boss_id and u.email is not null)
+    returning jsonb_build_object('slug', c.slug, 'titre', c.titre, 'email', (select u.email from auth.users u where u.id = c.boss_id),
+      'date_resultats', c.date_resultats,
+      'etape', case when c.statut = 'ouverte' then 'lancer' when c.statut = 'deliberation' then 'deliberation'
+        when c.role_boss = 'juge' and not public.votes_verrouilles(c.id) then 'voter' else 'publier' end) into v;
+  elsif p_type = 'expiration' then
+    update public.campagne c set expiration_prevenue_le = now()
+    where c.id = p_campagne and c.statut = 'expiree' and c.expiration_prevenue_le is null
+    returning jsonb_build_object('slug', c.slug, 'titre', c.titre, 'boss', (select u.email from auth.users u where u.id = c.boss_id),
+      'candidats', (select coalesce(jsonb_agg(u.email), '[]') from public.participation p join auth.users u on u.id = p.compte_id
+        where p.campagne_id = c.id and p.etat = 'inscrit' and p.compte_id is distinct from c.boss_id and u.email is not null)) into v;
+  else
+    raise exception 'Envoi inconnu.';
+  end if;
+  return v;
+end
 $$;
 
 -- Cron : les campagnes prete non bloquées dont le Boss, qui a une adresse, n'est pas prévenu (ids seulement, mêmes conditions que
@@ -1403,4 +1440,1087 @@ language sql stable security definer set search_path = ''
 as $$
   select c.id from public.campagne c where c.statut = 'prete' and c.fin_prevenue_le is null and c.bloquee_le is null
     and exists (select 1 from auth.users u where u.id = c.boss_id and u.email is not null)
+$$;
+
+-- Jugement (epic 5) ------------------------------------------------------------------------------
+
+-- Dépôt noté par le jury (story 5.2, AD-5 (5)) : ni trop gros, et un audit terminé pour chaque juré. Un dépôt dont un audit est en
+-- échec n'a pas de score : le vote du Boss juge n'y est pas exigé. Interne : exécutable par aucun rôle.
+create function public.depot_note(p_depot uuid)
+returns boolean
+language sql stable set search_path = ''
+as $$
+  select exists (select 1 from public.depot d where d.id = p_depot and not d.trop_gros)
+    and not exists (select 1 from (select distinct jure from public.critere) j
+      where not exists (select 1 from public.audit a where a.depot_id = p_depot and a.jure = j.jure and a.statut = 'termine'))
+$$;
+
+-- Votes du Boss juge verrouillés (story 5.2) : verrouiller_votes les pose tous d'un coup, un seul suffit à le savoir. Interne.
+create function public.votes_verrouilles(p_campagne uuid)
+returns boolean
+language sql stable set search_path = ''
+as $$
+  select exists (select 1 from public.vote_boss v join public.participation p on p.id = v.participation_id
+    where p.campagne_id = p_campagne and v.verrouille_le is not null)
+$$;
+
+-- Dépôts de la campagne pour son Boss (stories 5.1 et 5.2, AD-9), en deliberation ou prete seulement, sinon 0 ligne (comme pour
+-- tout autre compte) : un par dépôt actif d'une participation inscrite. Pour le Boss juge seul, nuls pour le joueur : alertes,
+-- disponibilité de l'archive filtrée, dépôt noté par le jury (depot_note : son vote y est exigé au verrouillage), son vote (note,
+-- commentaire) et le verrouillage. Alertes d'intégrité regroupées par type, dans l'ordre de première apparition : nombre de
+-- fichiers et cinq exemples au plus ({ type, nb, exemples: [{ fichier, ligne? }] }), pour qu'un type répété des centaines de fois
+-- n'en cache pas un autre ni n'alourdisse la réponse. Un élément qui n'est pas un objet est ignoré.
+-- jury : nul pour le joueur et tant que les votes ne sont pas verrouillés (vote à l'aveugle) ; ensuite, un élément par audit
+-- terminé ({ jure, verdict, replique, notes: [{ cle, libelle, note }] }, critères de critere, la note calculée note_outillage
+-- pour un critère calculé), jamais les preuves, justifications, points forts, pistes ni la détection de manipulation.
+-- repliques (story 5.3, SPECS § 6) : en prete seulement, pour le Boss joueur et pour le Boss juge dont les votes sont verrouillés
+-- (nul sinon) ; un élément par audit terminé ({ audit, jure, replique, masquee }), sans note, verdict, preuve ni code.
+create function public.depots_du_boss(p_campagne uuid)
+returns table (participation_id uuid, depot_id uuid, pseudo text, alerte_manipulation boolean, alertes_integrite jsonb,
+  archive_disponible boolean, note_jury boolean, note_boss integer, commentaire_boss text, votes_verrouilles boolean, jury jsonb,
+  repliques jsonb)
+language sql stable security definer set search_path = ''
+as $$
+  select p.id, d.id, co.pseudo,
+    case when c.role_boss = 'juge' then d.alerte_manipulation end,
+    case when c.role_boss = 'juge' then (
+      select coalesce(jsonb_agg(jsonb_build_object('type', g.type, 'nb', g.nb, 'exemples', g.exemples) order by g.premier), '[]')
+      from (
+        select e.a->>'type' as type, count(*) as nb, min(e.n) as premier,
+          jsonb_agg(e.a - 'type' order by e.n) filter (where e.r <= 5) as exemples
+        from (select x.a, x.n, row_number() over (partition by x.a->>'type' order by x.n) as r
+          from jsonb_array_elements(d.alertes_integrite) with ordinality x(a, n) where jsonb_typeof(x.a) = 'object') e
+        group by e.a->>'type'
+      ) g) end,
+    case when c.role_boss = 'juge' then d.chemin_filtre is not null end,
+    case when c.role_boss = 'juge' then public.depot_note(d.id) end,
+    case when c.role_boss = 'juge' then v.note end,
+    case when c.role_boss = 'juge' then v.commentaire end,
+    case when c.role_boss = 'juge' then public.votes_verrouilles(c.id) end,
+    case when c.role_boss = 'juge' and public.votes_verrouilles(c.id) then (
+      select coalesce(jsonb_agg(jsonb_build_object('jure', a.jure, 'verdict', a.resultat ->> 'verdict',
+          'replique', a.resultat ->> 'replique',
+          'notes', (select coalesce(jsonb_agg(jsonb_build_object('cle', cr.cle, 'libelle', cr.libelle,
+              'note', case when cr.calcule then d.note_outillage
+                else (select (e ->> 'note')::integer from jsonb_array_elements(a.resultat -> 'criteres') e
+                  where e ->> 'cle' = cr.cle limit 1) end) order by cr.poids desc, cr.cle), '[]')
+            from public.critere cr where cr.jure = a.jure)) order by a.jure), '[]')
+      from public.audit a where a.depot_id = d.id and a.statut = 'termine') end,
+    case when c.statut = 'prete' and (c.role_boss = 'joueur' or public.votes_verrouilles(c.id)) then (
+      select coalesce(jsonb_agg(jsonb_build_object('audit', a.id, 'jure', a.jure, 'replique', a.resultat ->> 'replique',
+        'masquee', a.replique_masquee) order by a.jure), '[]')
+      from public.audit a where a.depot_id = d.id and a.statut = 'termine') end
+  from public.campagne c
+  join public.participation p on p.campagne_id = c.id and p.etat = 'inscrit'
+  join public.depot d on d.participation_id = p.id
+  left join public.compte co on co.id = p.compte_id
+  left join public.vote_boss v on v.participation_id = p.id
+  where c.id = p_campagne and c.boss_id = auth.uid() and c.statut in ('deliberation', 'prete')
+  order by co.pseudo, d.id
+$$;
+
+-- Téléchargement de l'archive filtrée (story 5.1, SPECS § 7, AD-9) : Boss juge de la campagne, compte actif, en deliberation
+-- ou prete, campagne vivante ; dépôt actif de cette campagne, d'une participation inscrite, avec une archive filtrée. Journalise
+-- (qui, quoi, quand) puis rend le chemin, que le site signe 60 s avec la clé de service. Tout refus : la même erreur CT404,
+-- sans rien écrire (pas d'oracle). Verrou de la campagne : pas de trace pour une campagne qui change d'étape au même instant.
+-- shortcut: pas de limite de débit (une ligne par appel du Boss juge, qui n'écrit que sa propre trace) ; ajouter un CT429 si le
+-- journal grossit anormalement en production.
+create function public.journaliser_telechargement(p_campagne uuid, p_depot uuid)
+returns text
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_chemin text;
+begin
+  select d.chemin_filtre into v_chemin
+  from public.campagne c
+  join public.participation p on p.campagne_id = c.id and p.etat = 'inscrit'
+  join public.depot d on d.participation_id = p.id
+  where c.id = p_campagne and d.id = p_depot and c.boss_id = auth.uid() and c.role_boss = 'juge'
+    and c.statut in ('deliberation', 'prete') and public.campagne_vivante(c.id)
+    and d.chemin_filtre is not null and public.compte_actif()
+  for update of c;
+  if v_chemin is null then
+    raise exception 'Archive introuvable.' using errcode = 'CT404';
+  end if;
+  insert into public.telechargement (campagne_id, depot_id, compte_id) values (p_campagne, p_depot, auth.uid());
+  return v_chemin;
+end
+$$;
+
+-- Vote du Boss juge (story 5.2, SPECS § 7, AD-9) : note de 0 à 10 et commentaire facultatif (espaces de bord retirés ; vide :
+-- aucun) sur le dépôt actif d'une participation inscrite de sa campagne, en deliberation ou prete, campagne vivante, compte
+-- actif, tant que ses votes ne sont pas verrouillés. Crée ou remplace la ligne. Verrou de la campagne (for update) : un vote et un
+-- verrouillage simultanés se suivent. Rend la note et le commentaire rangés.
+-- shortcut: pas de limite de débit (au plus une ligne par inscrit, celles du Boss juge, remplacées sur place).
+create function public.voter(p_campagne uuid, p_participation uuid, p_note integer, p_commentaire text)
+returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_c public.campagne%rowtype;
+  v_commentaire text := nullif(btrim(p_commentaire, E' \t\r\n\u00a0'), '');
+  v_vote public.vote_boss%rowtype;
+begin
+  select * into v_c from public.campagne where id = p_campagne and boss_id = auth.uid() for update;
+  if not found then
+    raise exception 'Campagne introuvable.' using errcode = 'CT404';
+  end if;
+  if v_c.role_boss <> 'juge' then
+    raise exception 'Seul le Boss juge vote.';
+  end if;
+  if not public.campagne_vivante(p_campagne) then
+    raise exception 'Cette campagne est bloquée ou échue : les votes ne changent plus.';
+  end if;
+  if not public.compte_actif() then
+    raise exception 'Ton compte n''est pas actif.';
+  end if;
+  if v_c.statut not in ('deliberation', 'prete') then
+    raise exception 'Le vote est ouvert pendant la délibération seulement.';
+  end if;
+  if not exists (select 1 from public.participation p join public.depot d on d.participation_id = p.id
+    where p.id = p_participation and p.campagne_id = p_campagne and p.etat = 'inscrit') then
+    raise exception 'Dépôt introuvable.' using errcode = 'CT404';
+  end if;
+  if public.votes_verrouilles(p_campagne) then
+    raise exception 'Tes votes sont verrouillés : ils ne changent plus.';
+  end if;
+  if p_note is null or p_note not between 0 and 10 then
+    raise exception 'Note refusée : un entier de 0 à 10.';
+  end if;
+  if char_length(v_commentaire) > 1000 then
+    raise exception 'Commentaire trop long : 1 000 caractères au plus.';
+  end if;
+  insert into public.vote_boss (participation_id, note, commentaire) values (p_participation, p_note, v_commentaire)
+  on conflict (participation_id) do update set note = excluded.note, commentaire = excluded.commentaire, vote_le = now()
+  returning * into v_vote;
+  return jsonb_build_object('note', v_vote.note, 'commentaire', v_vote.commentaire);
+end
+$$;
+
+-- Verrouillage des votes du Boss juge (story 5.2, SPECS § 7) : campagne prete (le jury a fini), vivante, compte actif, pas déjà
+-- verrouillée, un vote pour chaque dépôt noté par le jury (depot_note ; un dépôt sans score n'en exige pas) et au moins un vote.
+-- Pose verrouille_le sur tous ses votes d'un coup ; depots_du_boss lui montre ensuite les notes, verdicts et répliques du jury.
+-- Mêmes gardes et même verrou que voter. Rend l'instant du verrouillage.
+-- shortcut: sans aucun vote (aucun dépôt noté), le verrouillage est refusé ; à trancher avec la publication (story 5.5).
+create function public.verrouiller_votes(p_campagne uuid)
+returns timestamptz
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_c public.campagne%rowtype;
+begin
+  select * into v_c from public.campagne where id = p_campagne and boss_id = auth.uid() for update;
+  if not found then
+    raise exception 'Campagne introuvable.' using errcode = 'CT404';
+  end if;
+  if v_c.role_boss <> 'juge' then
+    raise exception 'Seul le Boss juge vote.';
+  end if;
+  if not public.campagne_vivante(p_campagne) then
+    raise exception 'Cette campagne est bloquée ou échue : les votes ne changent plus.';
+  end if;
+  if not public.compte_actif() then
+    raise exception 'Ton compte n''est pas actif.';
+  end if;
+  if v_c.statut <> 'prete' then
+    raise exception 'Les votes se verrouillent une fois la délibération terminée.';
+  end if;
+  if public.votes_verrouilles(p_campagne) then
+    raise exception 'Tes votes sont déjà verrouillés.';
+  end if;
+  if exists (select 1 from public.participation p join public.depot d on d.participation_id = p.id
+    where p.campagne_id = p_campagne and p.etat = 'inscrit' and public.depot_note(d.id)
+      and not exists (select 1 from public.vote_boss v where v.participation_id = p.id)) then
+    raise exception 'Il manque un vote : note chaque dépôt noté par le jury avant de verrouiller.';
+  end if;
+  if not exists (select 1 from public.vote_boss v join public.participation p on p.id = v.participation_id
+    where p.campagne_id = p_campagne) then
+    raise exception 'Aucun vote à verrouiller.';
+  end if;
+  update public.vote_boss v set verrouille_le = now() from public.participation p
+  where p.id = v.participation_id and p.campagne_id = p_campagne;
+  return now();
+end
+$$;
+
+-- Réglage d'une réplique (story 5.3, SPECS § 6, AD-9) : le Boss masque ou démasque la réplique d'un audit terminé d'un dépôt actif
+-- de sa campagne, en prete seulement (le jury a fini), campagne vivante, compte actif ; le Boss juge doit avoir verrouillé ses
+-- votes (il ne lit les répliques qu'ensuite), le Boss joueur non. Seul audit.replique_masquee change : ni note, ni verdict, ni
+-- régénération. Mêmes verrou et gardes de tête que voter. Rend le nouvel état.
+create function public.regler_replique(p_campagne uuid, p_audit uuid, p_masquee boolean)
+returns boolean
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_c public.campagne%rowtype;
+begin
+  select * into v_c from public.campagne where id = p_campagne and boss_id = auth.uid() for update;
+  if not found then
+    raise exception 'Campagne introuvable.' using errcode = 'CT404';
+  end if;
+  if not public.campagne_vivante(p_campagne) then
+    raise exception 'Cette campagne est bloquée ou échue : les répliques ne changent plus.';
+  end if;
+  if not public.compte_actif() then
+    raise exception 'Ton compte n''est pas actif.';
+  end if;
+  if v_c.statut <> 'prete' then
+    raise exception 'Les répliques se relisent une fois la délibération terminée.';
+  end if;
+  if v_c.role_boss = 'juge' and not public.votes_verrouilles(p_campagne) then
+    raise exception 'Verrouille tes votes avant de relire les répliques.';
+  end if;
+  if p_masquee is null then
+    raise exception 'Réglage refusé : masquée ou non.';
+  end if;
+  update public.audit a set replique_masquee = p_masquee
+  from public.depot d join public.participation p on p.id = d.participation_id
+  where a.id = p_audit and a.statut = 'termine' and d.id = a.depot_id and p.campagne_id = p_campagne and p.etat = 'inscrit';
+  if not found then
+    raise exception 'Réplique introuvable.' using errcode = 'CT404';
+  end if;
+  return p_masquee;
+end
+$$;
+
+-- Classement (story 5.4, SPECS § 7, AD-8) : calculé à la lecture, aucun score n'est stocké. Un dépôt par participation inscrite avec
+-- un dépôt actif. statut : classe, echec (un audit en échec : ni score ni rang), non_note (jury pas fini, dépôt trop gros ou vote
+-- manquant), disqualifie (une décision : déduit du classement, plus de rang). Score des agents = Σ poids × note / 10 sur critere (la
+-- note du critère calculé vient de depot.note_outillage) ; score final = agents (Boss joueur) ou agents × 2/3 + note du Boss × 10 × 1/3
+-- (Boss juge ; le tiers est la constante 1/3 ci-dessous), arrondi à 0,1. rang : partagé à égalité, le départage passe devant (le premier départagé d'abord : l'ordre des décisions du Boss compte). podium :
+-- rang 1 à 3 avec trois dépôts classés au moins. a_departager : égalité de score avec un autre dépôt classé, sans départage déjà.
+-- notes (story 5.5) : la note de chaque critère d'un dépôt classé ({ cle, libelle, note }, du plus lourd au plus léger), nulle sinon et
+-- nulle pour le Boss joueur en prete (AD-9 : il ne voit ni notes ni verdicts ; elles s'ouvrent à la publication) ;
+-- elles sont lues une fois (base.criteres, avec le poids) : agents en fait la somme, notes les expose sans le poids.
+-- manipulation : alerte du scan ou manipulation_detectee d'un audit terminé, pour le Boss juge seul et en prete seulement (ce qui
+-- permet la disqualification) : nulle pour tout autre lecteur et après la publication, la vue étant publique.
+-- depot_note et votes_verrouilles y sont recopiés : une vue exécute ses fonctions avec les droits de son lecteur, et ces deux-là
+-- n'en ont aucun.
+-- Droits (security_invoker = false, comme campagne_phase) : la vue filtre elle-même. En prete, le Boss de la campagne seul, et le
+-- Boss juge après verrouillage de ses votes (vote à l'aveugle, story 5.2). Publiée ou archivée (stories 5.5 et 6.3 : l'archivage n'efface que le code, non bloquée) : tout le monde, anon
+-- compris, si la campagne est publique ; le Boss et les inscrits seuls si elle est sur invitation (comme campagne_phase).
+-- shortcut: la vue calcule toutes les campagnes lisibles avant qu'une route filtre : à restreindre par campagne_id si elles se multiplient.
+create view public.classement with (security_invoker = false) as
+with base as (
+  select c.id as campagne_id, c.slug, c.role_boss, c.statut as statut_campagne, p.id as participation_id,
+    coalesce(co.pseudo, 'candidat supprimé') as pseudo, v.note as note_boss, d.id as depot_id, d.note_outillage,
+    case when exists (select 1 from public.audit a where a.depot_id = d.id and a.statut = 'echec') then 'echec'
+      when not d.trop_gros and (c.role_boss = 'joueur' or v.note is not null) and not exists (select 1 from (select distinct jure from public.critere) j
+        where not exists (select 1 from public.audit a where a.depot_id = d.id and a.jure = j.jure and a.statut = 'termine')) then 'classe'
+      else 'non_note' end as etat,
+    (select coalesce(sum((e ->> 'poids')::integer * (e ->> 'note')::integer), 0) / 10.0 from jsonb_array_elements(n.criteres) e) as agents,
+    n.criteres,
+    exists (select 1 from public.decision x where x.participation_id = p.id and x.type = 'disqualification') as disqualifie,
+    exists (select 1 from public.decision x where x.participation_id = p.id and x.type = 'departage') as departage,
+    (select x.decide_le from public.decision x where x.participation_id = p.id and x.type = 'departage') as departage_le,
+    (select coalesce(jsonb_agg(jsonb_build_object('type', x.type, 'justification', x.justification) order by x.decide_le, x.type), '[]')
+      from public.decision x where x.participation_id = p.id) as decisions,
+    case when c.role_boss = 'juge' and c.statut = 'prete' then d.alerte_manipulation or exists (select 1 from public.audit a
+      where a.depot_id = d.id and a.statut = 'termine' and a.resultat -> 'manipulation_detectee' ->> 'detectee' = 'true') end as manipulation
+  from public.campagne c
+  join public.participation p on p.campagne_id = c.id and p.etat = 'inscrit'
+  join public.depot d on d.participation_id = p.id
+  left join public.compte co on co.id = p.compte_id
+  left join public.vote_boss v on v.participation_id = p.id
+  cross join lateral (select jsonb_agg(jsonb_build_object('cle', cr.cle, 'libelle', cr.libelle, 'poids', cr.poids,
+      'note', case when cr.calcule then d.note_outillage
+        else (select (e ->> 'note')::integer from public.audit a, jsonb_array_elements(a.resultat -> 'criteres') e
+          where a.depot_id = d.id and a.jure = cr.jure and a.statut = 'termine' and e ->> 'cle' = cr.cle limit 1) end)
+      order by cr.poids desc, cr.cle) as criteres from public.critere cr) n
+  where (c.statut = 'prete' and c.boss_id = (select auth.uid()) and (c.role_boss = 'joueur' or exists (select 1 from public.vote_boss vb
+      join public.participation pv on pv.id = vb.participation_id where pv.campagne_id = c.id and vb.verrouille_le is not null)))
+    or (c.statut in ('publiee', 'archivee') and c.bloquee_le is null and (c.visibilite = 'publique' or c.boss_id = (select auth.uid())
+      or exists (select 1 from public.participation pi where pi.campagne_id = c.id and pi.compte_id = (select auth.uid()) and pi.etat = 'inscrit')))
+), calcule as (
+  select b.*, (b.etat = 'classe' and not b.disqualifie) as en_lice,
+    case when b.etat = 'classe' then round(case when b.role_boss = 'juge'
+      then b.agents * (1 - 1.0 / 3) + b.note_boss * 10 * (1.0 / 3) else b.agents end, 1) end as score
+  from base b
+), rangs as (
+  select k.*,
+    case when k.en_lice then rank() over (partition by k.campagne_id, k.en_lice order by k.score desc, k.departage_le asc nulls last) end as rang,
+    count(*) filter (where k.en_lice) over (partition by k.campagne_id) as nb_classes,
+    k.en_lice and not k.departage
+      and count(*) filter (where not k.departage) over (partition by k.campagne_id, k.en_lice, k.score) > 1 as a_departager
+  from calcule k
+)
+select r.campagne_id, r.participation_id, r.pseudo,
+  case when r.disqualifie then 'disqualifie' else r.etat end as statut,
+  case when r.etat = 'classe' then round(r.agents, 1) end as score_agents, r.score, r.rang,
+  coalesce(r.rang <= 3 and r.nb_classes >= 3, false) as podium, r.a_departager, r.departage, r.decisions, r.manipulation,
+  r.slug,
+  case when r.etat = 'classe' and not (r.role_boss = 'joueur' and r.statut_campagne = 'prete') then (select jsonb_agg(e - 'poids' order by i) from jsonb_array_elements(r.criteres) with ordinality t(e, i)) end as notes
+from rangs r;
+
+-- Décision du Boss juge (story 5.4, SPECS § 7, AD-9) : départage d'un dépôt à égalité de score avec un autre dépôt classé, ou
+-- disqualification d'un dépôt où une manipulation a été relevée, avec une justification (espaces de bord retirés, 1 à 1 000
+-- caractères). Boss juge de la campagne, compte actif, prete, campagne vivante, votes verrouillés (il n'a pas vu le classement avant) ;
+-- une décision de chaque type au plus par dépôt. Mêmes verrou et gardes de tête que regler_replique ; la vue classement dit
+-- l'égalité et la manipulation. Rend la décision rangée.
+-- shortcut: une décision ne se retire pas, même avant la publication ; à ouvrir si le besoin se confirme.
+create function public.enregistrer_decision(p_campagne uuid, p_participation uuid, p_type text, p_justification text)
+returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_c public.campagne%rowtype;
+  v_justification text := nullif(btrim(p_justification, E' \t\r\n '), '');
+  v_l public.classement%rowtype;
+begin
+  select * into v_c from public.campagne where id = p_campagne and boss_id = auth.uid() for update;
+  if not found then
+    raise exception 'Campagne introuvable.' using errcode = 'CT404';
+  end if;
+  if v_c.role_boss <> 'juge' then
+    raise exception 'Seul le Boss juge décide.';
+  end if;
+  if not public.campagne_vivante(p_campagne) then
+    raise exception 'Cette campagne est bloquée ou échue : les décisions ne changent plus.';
+  end if;
+  if not public.compte_actif() then
+    raise exception 'Ton compte n''est pas actif.';
+  end if;
+  if v_c.statut <> 'prete' then
+    raise exception 'On décide une fois la délibération terminée.';
+  end if;
+  if not public.votes_verrouilles(p_campagne) then
+    raise exception 'Verrouille tes votes avant de décider.';
+  end if;
+  if p_type is null or p_type not in ('departage', 'disqualification') then
+    raise exception 'Décision refusée : départage ou disqualification.';
+  end if;
+  if v_justification is null then
+    raise exception 'Justification vide : explique ta décision.';
+  end if;
+  if char_length(v_justification) > 1000 then
+    raise exception 'Justification trop longue : 1 000 caractères au plus.';
+  end if;
+  select * into v_l from public.classement where campagne_id = p_campagne and participation_id = p_participation;
+  if not found then
+    raise exception 'Dépôt introuvable.' using errcode = 'CT404';
+  end if;
+  if exists (select 1 from public.decision where participation_id = p_participation and type = p_type) then
+    raise exception 'Cette décision est déjà enregistrée.';
+  end if;
+  if p_type = 'departage' and not v_l.a_departager then
+    raise exception 'Aucune égalité à départager pour ce dépôt.';
+  end if;
+  if p_type = 'disqualification' and not coalesce(v_l.manipulation, false) then
+    raise exception 'Aucune manipulation relevée sur ce dépôt.';
+  end if;
+  -- clock_timestamp() : now() date le début de transaction, et deux décisions sérialisées par le verrou pourraient s'inverser.
+  insert into public.decision (campagne_id, participation_id, type, justification, decide_le)
+  values (p_campagne, p_participation, p_type, v_justification, clock_timestamp());
+  return jsonb_build_object('type', p_type, 'justification', v_justification);
+end
+$$;
+
+-- Publication et résultats (story 5.5, SPECS § 7 et § 8, AD-9, AD-12) ---------------------------------------------------------
+
+-- Publication (story 5.5) : le Boss de la campagne (juge ou joueur) fait passer prete à publiee ; la base pose publiee_le seule.
+-- Mêmes verrou et gardes de tête que regler_replique : campagne vivante, compte actif ; le Boss juge doit avoir verrouillé ses votes
+-- (409 sinon). Irréversible : le classement, les entretiens et les rapports s'ouvrent aux candidats et au public.
+-- shortcut: une campagne échue (date des résultats passée) ne se publie plus, comme les répliques et les décisions ; à ouvrir si un
+-- Boss en retard se présente.
+create function public.publier_campagne(p_campagne uuid)
+returns text
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_c public.campagne%rowtype;
+begin
+  select * into v_c from public.campagne where id = p_campagne and boss_id = auth.uid() for update;
+  if not found then
+    raise exception 'Campagne introuvable.' using errcode = 'CT404';
+  end if;
+  if not public.campagne_vivante(p_campagne) then
+    raise exception 'Cette campagne est bloquée ou échue : les résultats ne se publient plus.';
+  end if;
+  if not public.compte_actif() then
+    raise exception 'Ton compte n''est pas actif.';
+  end if;
+  if v_c.statut <> 'prete' then
+    raise exception 'On publie une fois la délibération terminée.';
+  end if;
+  if v_c.role_boss = 'juge' and not public.votes_verrouilles(p_campagne) then
+    raise exception 'Verrouille tes votes avant de publier.';
+  end if;
+  update public.campagne set statut = 'publiee', publiee_le = now() where id = p_campagne;
+  return 'publiee';
+end
+$$;
+
+-- Entretien du candidat (story 5.5, SPECS § 8) : une ligne par participation du lecteur, sur une campagne publiée non bloquée, pour
+-- son propre dépôt seulement (aucun Boss, aucun autre candidat : la vue filtre sur auth.uid()). jures : un élément par audit terminé
+-- ({ jure, verdict, replique, notes: [{ cle, libelle, note }] }), la réplique nulle si le Boss l'a masquée. Puis le score final et ses
+-- composantes (score_agents, note et commentaire du Boss juge) lus du classement, et la demande du candidat.
+-- shortcut: la vue s'appuie sur classement, qui calcule toutes les campagnes lisibles du lecteur ; à restreindre si elles se multiplient.
+create view public.mon_entretien with (security_invoker = false) as
+select c.id as campagne_id, c.slug, c.titre, p.id as participation_id, k.statut, k.score_agents, k.score, k.rang, k.decisions,
+  case when c.role_boss = 'juge' then v.note end as note_boss, case when c.role_boss = 'juge' then v.commentaire end as commentaire_boss,
+  d.demande,
+  (select coalesce(jsonb_agg(jsonb_build_object('jure', a.jure, 'verdict', a.resultat ->> 'verdict',
+      'replique', case when a.replique_masquee then null else a.resultat ->> 'replique' end,
+      'notes', (select coalesce(jsonb_agg(jsonb_build_object('cle', cr.cle, 'libelle', cr.libelle,
+          'note', case when cr.calcule then d.note_outillage
+            else (select (e ->> 'note')::integer from jsonb_array_elements(a.resultat -> 'criteres') e where e ->> 'cle' = cr.cle limit 1) end)
+          order by cr.poids desc, cr.cle), '[]') from public.critere cr where cr.jure = a.jure)) order by a.jure), '[]')
+    from public.audit a where a.depot_id = d.id and a.statut = 'termine') as jures
+from public.participation p
+join public.campagne c on c.id = p.campagne_id
+join public.depot d on d.participation_id = p.id
+join public.classement k on k.participation_id = p.id
+left join public.vote_boss v on v.participation_id = p.id
+where p.compte_id = (select auth.uid()) and p.etat = 'inscrit' and c.statut in ('publiee', 'archivee') and c.bloquee_le is null;
+
+-- Rapport du candidat (story 5.5, SPECS § 8) : mêmes conditions que mon_entretien, le candidat seul pour son dépôt, jamais un Boss.
+-- jures : un élément par audit terminé ({ jure, criteres: [{ cle, libelle, poids, note, justification, preuves: [{ fichier, ligne,
+-- constat }] }], points_forts, a_ameliorer }) ; le critère calculé a sa note du scan, sans justification ni preuve. Jamais la
+-- détection de manipulation ni la réplique.
+create view public.rapport with (security_invoker = false) as
+select c.id as campagne_id, c.slug, p.id as participation_id,
+  (select coalesce(jsonb_agg(jsonb_build_object('jure', a.jure,
+      'criteres', (select coalesce(jsonb_agg(jsonb_build_object('cle', cr.cle, 'libelle', cr.libelle, 'poids', cr.poids,
+          'note', case when cr.calcule then d.note_outillage else (e.x ->> 'note')::integer end,
+          'justification', e.x ->> 'justification', 'preuves', coalesce(e.x -> 'preuves', '[]'::jsonb)) order by cr.poids desc, cr.cle), '[]')
+        from public.critere cr
+        left join lateral (select x from jsonb_array_elements(a.resultat -> 'criteres') x where x ->> 'cle' = cr.cle limit 1) e on true
+        where cr.jure = a.jure),
+      'points_forts', coalesce(a.resultat -> 'points_forts', '[]'::jsonb), 'a_ameliorer', coalesce(a.resultat -> 'a_ameliorer', '[]'::jsonb))
+      order by a.jure), '[]')
+    from public.audit a where a.depot_id = d.id and a.statut = 'termine') as jures
+from public.participation p
+join public.campagne c on c.id = p.campagne_id
+join public.depot d on d.participation_id = p.id
+where p.compte_id = (select auth.uid()) and p.etat = 'inscrit' and c.statut in ('publiee', 'archivee') and c.bloquee_le is null;
+
+-- E-mail de résultats (story 5.5, AD-12) : pose resultat_prevenu_le sur chaque participation inscrite, avec un dépôt et une adresse,
+-- d'une campagne publiée non bloquée pas encore prévenue, et rend { slug, titre, emails } (adresses lues ici dans auth.users, comme
+-- reserver_envoi) ; null s'il n'y a personne à prévenir. L'UPDATE ... IS NULL est atomique : de deux constats simultanés, chaque
+-- participation n'est rendue qu'à un seul. Le site n'envoie qu'ensuite (un e-mail perdu plutôt qu'un doublon).
+create function public.reserver_resultats(p_campagne uuid)
+returns jsonb
+language sql security definer set search_path = ''
+as $$
+  with m as (
+    update public.participation p set resultat_prevenu_le = now()
+    from public.campagne c
+    where c.id = p_campagne and p.campagne_id = c.id and c.statut = 'publiee' and c.bloquee_le is null
+      and p.etat = 'inscrit' and p.resultat_prevenu_le is null and exists (select 1 from public.depot d where d.participation_id = p.id)
+      and exists (select 1 from auth.users u where u.id = p.compte_id and u.email is not null)
+    returning p.compte_id, c.slug, c.titre
+  )
+  select jsonb_build_object('slug', min(m.slug), 'titre', min(m.titre),
+    'emails', jsonb_agg((select u.email from auth.users u where u.id = m.compte_id)))
+  from m having count(*) > 0
+$$;
+
+-- Cron : les campagnes publiées non bloquées qui ont encore une participation à prévenir (ids seulement, mêmes conditions que
+-- reserver_resultats), que le site réserve une à une.
+create function public.resultats_a_prevenir()
+returns setof uuid
+language sql stable security definer set search_path = ''
+as $$
+  select c.id from public.campagne c where c.statut = 'publiee' and c.bloquee_le is null
+    and exists (select 1 from public.participation p where p.campagne_id = c.id and p.etat = 'inscrit' and p.resultat_prevenu_le is null
+      and exists (select 1 from public.depot d where d.participation_id = p.id)
+      and exists (select 1 from auth.users u where u.id = p.compte_id and u.email is not null))
+$$;
+
+
+-- Cycle de vie : expiration, rappel et archivage (epic 6, AD-4 (4), AD-11, AD-12) --------------------------------------------------
+-- Rôle de service seul (…_droits.sql). Le cron (story 6.1 à 6.3) appelle les fonctions « échues » et efface du bucket les chemins
+-- qu'elles rendent (AD-11) ; chaque passage traite 50 campagnes au plus, le reste attend le suivant (le cron est quotidien).
+
+-- Cron : les campagnes qui attendent leur rappel ou leur e-mail d'expiration (ids seulement, mêmes conditions que reserver_envoi),
+-- que le site réserve une à une ; 50 au plus par passage.
+create function public.rappels_a_prevenir()
+returns setof uuid
+language sql stable security definer set search_path = ''
+as $$
+  select c.id from public.campagne c
+  where c.statut in ('ouverte', 'deliberation', 'prete') and c.rappel_prevenu_le is null and c.bloquee_le is null
+    and now() <= c.date_resultats and now() > c.date_resultats - interval '3 days'
+    and exists (select 1 from auth.users u where u.id = c.boss_id and u.email is not null)
+  order by c.date_resultats limit 50
+$$;
+create function public.expirations_a_prevenir()
+returns setof uuid
+language sql stable security definer set search_path = ''
+as $$
+  select c.id from public.campagne c where c.statut = 'expiree' and c.expiration_prevenue_le is null order by c.date_resultats limit 50
+$$;
+
+-- Expire une campagne non publiée (story 6.1, FR31) : brouillon, ouverte, deliberation ou prete deviennent expiree ; la clé du Boss
+-- est effacée, les audits en vol abandonnés (comme à la clôture), rien n'est publié. Rend les chemins à effacer du bucket (zips
+-- et archives filtrées des dépôts, zips des réceptions) ; null si la campagne n'existe pas ou n'est plus expirable (publiée,
+-- archivée, déjà expirée). Ne regarde pas l'échéance : passer_echues la choisit, et la suppression du compte d'un Boss (story 6.4)
+-- l'appelle sans attendre. Verrou de la campagne (for update), comme toute écriture sur elle. Les lignes restent : seul le code part.
+-- Si le cron échoue à effacer un chemin rendu, objets_abandonnes (story 6.6) le rend le lendemain.
+create function public.expirer_campagne(p_campagne uuid)
+returns text[]
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_statut text;
+begin
+  select statut into v_statut from public.campagne where id = p_campagne for update;
+  if not found or v_statut not in ('brouillon', 'ouverte', 'deliberation', 'prete') then
+    return null;
+  end if;
+  perform public.abandonner_audits(p_campagne);
+  perform public.effacer_cle_boss(p_campagne);
+  update public.campagne set statut = 'expiree' where id = p_campagne;
+  return array(
+    select c from public.depot d join public.participation p on p.id = d.participation_id
+      cross join lateral unnest(public.effacer_archives(d)) c where p.campagne_id = p_campagne
+    union
+    select r.chemin_stockage from public.reception r join public.participation p on p.id = r.participation_id where p.campagne_id = p_campagne);
+end
+$$;
+
+-- Cron (stories 6.1 et 6.3) : 'expirer' expire les campagnes non publiées dont date_resultats est passée, 'archiver' archive les
+-- publiées depuis plus de 30 jours ; bloquées comprises (échéance et conservation du code ne dépendent pas de la modération, AD-10).
+-- 50 au plus, verrouillées d'un coup (une autre transaction en cours les fait attendre au passage suivant). Une campagne en erreur ne
+-- bloque pas les suivantes. Rend { n, echecs, chemins } : n campagnes passées, les chemins du bucket que le cron efface.
+create function public.passer_echues(p_type text)
+returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_id uuid;
+  v_chemins text[];
+  v_tous text[] := '{}';
+  v_n integer := 0;
+  v_e integer := 0;
+begin
+  if p_type not in ('expirer', 'archiver') then
+    raise exception 'Type de passage inconnu.';
+  end if;
+  for v_id in
+    select id from public.campagne
+    where case p_type
+      when 'expirer' then statut in ('brouillon', 'ouverte', 'deliberation', 'prete') and now() > date_resultats
+      else statut = 'publiee' and publiee_le < now() - interval '30 days' end
+    order by case p_type when 'expirer' then date_resultats else publiee_le end limit 50 for update skip locked
+  loop
+    begin
+      v_chemins := case p_type when 'expirer' then public.expirer_campagne(v_id) else public.archiver_campagne(v_id) end;
+      if v_chemins is not null then
+        v_n := v_n + 1;
+        v_tous := v_tous || v_chemins;
+      end if;
+    exception when others then
+      v_e := v_e + 1;
+    end;
+  end loop;
+  return jsonb_build_object('n', v_n, 'echecs', v_e, 'chemins', to_jsonb(v_tous));
+end
+$$;
+
+-- Archive une campagne publiée (story 6.3, FR32) : publiee devient archivee et la fonction rend les chemins des zips et archives
+-- filtrées de ses dépôts, que l'appelant efface du bucket (AD-11). Pseudos, scores, classement, entretiens et rapports restent
+-- lisibles (les vues classement, mon_entretien et rapport lisent aussi archivee). null si la campagne n'est pas publiée.
+-- shortcut: les lignes depot gardent leurs chemins, désormais vides de fichier ; à revoir si une page doit dire « code effacé ».
+create function public.archiver_campagne(p_campagne uuid)
+returns text[]
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  perform 1 from public.campagne where id = p_campagne and statut = 'publiee' for update;
+  if not found then
+    return null;
+  end if;
+  update public.campagne set statut = 'archivee' where id = p_campagne;
+  return array(
+    select c from public.depot d join public.participation p on p.id = d.participation_id
+      cross join lateral unnest(public.effacer_archives(d)) c where p.campagne_id = p_campagne);
+end
+$$;
+
+
+-- Suppression de compte et comptes inactifs (epic 6, stories 6.4 et 6.5, FR5, FR34, AD-11, AD-12) --------------------------------
+
+-- Supprime ce qui dépend d'un compte (story 6.4, § 9 et § 13) et rend les chemins du bucket à effacer ; le site supprime ensuite
+-- l'utilisateur Auth (la ligne compte part avec lui, en cascade), ce qui en fait une fonction rejouable : un compte déjà vidé rend '{}'.
+-- Rôle de service seul. Toutes les campagnes concernées sont verrouillées (for update) dans l'ordre de leur id, comme toute écriture
+-- sur elles : deux suppressions croisées ne s'interbloquent pas, et un audit, une clôture ou une publication en cours attendent.
+-- - Boss d'une campagne non publiée : expirer_campagne (les e-mails de la story 6.1 partent par le cron, le Boss n'a plus d'adresse).
+--   Toute campagne du Boss perd boss_id (publiée, archivée ou expirée : elle reste lisible, « compte supprimé »).
+-- - Participation à une campagne publiée ou archivée avec un dépôt : la ligne reste, compte_id nul, avec ses notes par critère, son
+--   score, son rang et ses décisions publiques ; dépôt, audits, vote, réception sont vidés de tout ce qui identifie ou décrit le code
+--   (la vue classement l'affiche « candidat supprimé »).
+-- - Toute autre participation (campagne non publiée, ou sans dépôt) : supprimée avec dépôt, audits, vote, réception.
+-- Un audit en vol disparu est ignoré par prive : enregistrer_audit répond CT404 (ou CT409 si la campagne a expiré), refus sans effet.
+-- shortcut: engagement et telechargement gardent leur ligne sans compte (trace d'AD-9, purgée un an après la fin de la campagne par purger_journaux, story 6.6) ;
+-- à effacer si la CNIL ou un avis juridique l'exige.
+create function public.supprimer_compte(p_compte uuid)
+returns text[]
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_id uuid;
+  v_chemins text[];
+  v_gardees uuid[];
+begin
+  perform 1 from public.campagne c where c.boss_id = p_compte
+    or exists (select 1 from public.participation p where p.campagne_id = c.id and p.compte_id = p_compte)
+    order by c.id for update;
+  -- Avant toute suppression : les chemins des zips et archives de ses dépôts, et de ses réceptions.
+  v_chemins := array(
+    select c from public.participation p join public.depot d on d.participation_id = p.id
+      cross join lateral unnest(public.effacer_archives(d)) c where p.compte_id = p_compte
+    union
+    select r.chemin_stockage from public.reception r join public.participation p on p.id = r.participation_id where p.compte_id = p_compte);
+  for v_id in select id from public.campagne where boss_id = p_compte order by id loop
+    v_chemins := v_chemins || coalesce(public.expirer_campagne(v_id), '{}');
+  end loop;
+  update public.campagne set boss_id = null where boss_id = p_compte;
+
+  v_gardees := array(
+    select p.id from public.participation p join public.campagne c on c.id = p.campagne_id
+    where p.compte_id = p_compte and c.statut in ('publiee', 'archivee') and exists (select 1 from public.depot d where d.participation_id = p.id));
+  update public.audit a set
+    resultat = case when a.resultat is null then null else jsonb_build_object('criteres',
+      (select coalesce(jsonb_agg(jsonb_build_object('cle', e -> 'cle', 'note', e -> 'note')), '[]') from jsonb_array_elements(a.resultat -> 'criteres') e)) end
+  from public.depot d where d.id = a.depot_id and d.participation_id = any(v_gardees);
+  update public.depot set chemin_stockage = null, chemin_filtre = null, sha256 = null, nb_fichiers = 0, fichiers_exclus = '[]', faits = null,
+    alerte_manipulation = false, alertes_integrite = '[]', presentation = null, demande = null, droit_declare_le = null
+  where participation_id = any(v_gardees);
+  update public.vote_boss set commentaire = null where participation_id = any(v_gardees);
+  delete from public.reception where participation_id = any(v_gardees);
+  update public.participation set compte_id = null where id = any(v_gardees);
+  delete from public.participation where compte_id = p_compte;
+  return v_chemins;
+end
+$$;
+
+-- Comptes inactifs (story 6.5, FR34, AD-12) : la dernière connexion est auth.users.last_sign_in_at (créé_le à défaut).
+-- shortcut: Auth ne met last_sign_in_at à jour qu'à une connexion, pas au renouvellement d'une session ; une personne qui reste
+-- connectée plus de 24 mois sans reconnexion est prévenue puis supprimée : à revoir si les sessions longues se répandent.
+-- Réservation de l'e-mail « suppression dans 30 jours » : pose la marque (une fois) d'un compte sans connexion depuis plus de 24 mois et
+-- rend son adresse, à qui le site écrit ensuite ; null s'il n'y a rien à envoyer (déjà prévenu, reconnecté, ou sans adresse : la marque
+-- est posée quand même, comme reserver_envoi).
+create function public.reserver_inactivite(p_compte uuid)
+returns text
+language sql security definer set search_path = ''
+as $$
+  with m as (
+    update public.compte c set prevenu_inactivite_le = now() from auth.users u
+    where c.id = p_compte and u.id = c.id and c.prevenu_inactivite_le is null
+      and coalesce(u.last_sign_in_at, u.created_at) < now() - interval '24 months'
+    returning u.email)
+  select email from m
+$$;
+
+-- Cron : les comptes à prévenir (ids seulement, mêmes conditions que reserver_inactivite), 50 au plus par passage, les plus anciens d'abord.
+create function public.inactifs_a_prevenir()
+returns setof uuid
+language sql stable security definer set search_path = ''
+as $$
+  select c.id from public.compte c join auth.users u on u.id = c.id
+  where c.prevenu_inactivite_le is null and coalesce(u.last_sign_in_at, u.created_at) < now() - interval '24 months'
+  order by coalesce(u.last_sign_in_at, u.created_at) limit 50
+$$;
+
+-- Cron : les comptes prévenus depuis plus de 30 jours sans connexion depuis la marque (ids seulement ; le site appelle supprimer_compte
+-- puis supprime l'utilisateur Auth), 50 au plus par passage. Complément exact de reinitialiser_inactivite.
+create function public.inactifs_a_supprimer()
+returns setof uuid
+language sql stable security definer set search_path = ''
+as $$
+  select c.id from public.compte c join auth.users u on u.id = c.id
+  where c.prevenu_inactivite_le < now() - interval '30 days' and coalesce(u.last_sign_in_at, c.prevenu_inactivite_le) <= c.prevenu_inactivite_le
+  order by c.prevenu_inactivite_le limit 50
+$$;
+
+-- Cron : remet la marque à null des comptes qui se sont reconnectés après elle ; rend leur nombre.
+create function public.reinitialiser_inactivite()
+returns integer
+language sql security definer set search_path = ''
+as $$
+  with m as (
+    update public.compte c set prevenu_inactivite_le = null from auth.users u
+    where u.id = c.id and u.last_sign_in_at > c.prevenu_inactivite_le returning 1)
+  select count(*)::integer from m
+$$;
+
+
+-- Purges (story 6.6, FR35, AD-5 (6), AD-11, § 9) ---------------------------------------------------------------------------------
+-- Rôle de service seul. Le cron les appelle chaque jour ; chaque passage est borné, le reste attend le suivant.
+
+-- Limite de débit : efface les lignes de plus de 24 h, de toute empreinte (consommer_debit ne purge que celle qu'il consulte).
+-- Rend leur nombre. 10 000 au plus par passage.
+create function public.purger_debit()
+returns integer
+language sql security definer set search_path = ''
+as $$
+  with m as (
+    delete from public.debit where ctid in (select ctid from public.debit where le < now() - interval '24 hours' limit 10000) returning 1)
+  select count(*)::integer from m
+$$;
+
+-- Journaux d'une campagne terminée depuis plus d'un an : telechargement et engagement. « Terminée » : publiee et archivee comptent
+-- depuis publiee_le ; expiree depuis date_resultats (aucune colonne ne date l'expiration : elle suit l'échéance, sauf la suppression du
+-- compte d'un Boss, plus tôt, qui ne fait que retarder la purge). Les autres statuts ne sont pas terminés. Rend le nombre de lignes
+-- effacées. 5 000 de chaque au plus par passage. Les signalements traités depuis plus d'un an (traite_le, story 7.1) partent aussi.
+-- shortcut: une campagne expirée est datée de date_resultats ; à revoir si une colonne expiree_le apparaît.
+create function public.purger_journaux()
+returns integer
+language sql security definer set search_path = ''
+as $$
+  with fin as (
+    select id from public.campagne
+    where case when statut in ('publiee', 'archivee') then publiee_le when statut = 'expiree' then date_resultats end < now() - interval '1 year'),
+  t as (
+    delete from public.telechargement where id in (
+      select x.id from public.telechargement x join fin on fin.id = x.campagne_id limit 5000) returning 1),
+  e as (
+    delete from public.engagement where id in (
+      select x.id from public.engagement x join fin on fin.id = x.campagne_id limit 5000) returning 1),
+  s as (
+    delete from public.signalement where id in (
+      select id from public.signalement where etat = 'traite' and traite_le < now() - interval '1 year' limit 5000) returning 1)
+  select ((select count(*) from t) + (select count(*) from e) + (select count(*) from s))::integer
+$$;
+
+-- Envois abandonnés (AD-11) : refuse toute réception encore en_attente après 3 tentatives ou 24 h (motif CONTROLE_IMPOSSIBLE, comme
+-- prive au 4e essai), puis rend les objets du bucket depots âgés de plus de 24 h que ni un dépôt (zip, archive filtrée) d'une
+-- campagne ni expirée ni archivée (celles-ci gardent leurs chemins dans depot) ni une réception en attente (zip, archive filtrée en préparation) ne cite : envois sans dépôt confirmé, restes d'un effacement raté,
+-- archives de réceptions refusées. Le cron les efface par l'API Storage (storage.objects ne se supprime pas en SQL) ; un objet resté
+-- est rendu au passage suivant. Rend { refusees, chemins } : 100 réceptions et 500 chemins au plus par passage.
+-- shortcut: une 3e tentative encore en cours à l'instant du passage est refusée avec les autres (accepter_depot la verra abandonnée) ;
+-- à revoir si prive allonge ses essais.
+create function public.objets_abandonnes()
+returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_n integer := 0;
+  v_id uuid;
+begin
+  for v_id in
+    select id from public.reception where statut = 'en_attente' and (tentatives >= 3 or cree_le < now() - interval '24 hours')
+    order by cree_le limit 100
+  loop
+    if public.refuser_reception(v_id, '[{"code": "CONTROLE_IMPOSSIBLE", "message": "Le contrôle de ton archive n''a pas pu se faire. Redépose-la ou écris à support@ybdn.io."}]') is not null then
+      v_n := v_n + 1;
+    end if;
+  end loop;
+  return jsonb_build_object('refusees', v_n, 'chemins', to_jsonb(array(
+    select o.name from storage.objects o
+    where o.bucket_id = 'depots' and o.created_at < now() - interval '24 hours'
+      and not exists (select 1 from public.depot d join public.participation pa on pa.id = d.participation_id
+        join public.campagne c on c.id = pa.campagne_id
+        where o.name in (d.chemin_stockage, d.chemin_filtre) and c.statut not in ('expiree', 'archivee'))
+      and not exists (select 1 from public.reception r where r.statut = 'en_attente'
+        and o.name in (r.chemin_stockage, regexp_replace(r.chemin_stockage, '\.zip$', '.filtre.zip')))
+    order by o.created_at limit 500)));
+end
+$$;
+
+-- Modération (epic 7, AD-3) ----------------------------------------------------------------------------------------------------
+-- Réservées à ybdn : est_admin() est revérifiée ici, jamais seulement dans la route. Messages fixes, renvoyés tels quels en 409.
+
+-- Liste des comptes pour /admin (story 7.2) : filtrés par état et par un morceau de pseudo ou d'e-mail (sans joker, sans casse), la
+-- liste d'attente d'abord et dans l'ordre d'arrivée. L'e-mail et la dernière connexion sont dans auth.users.
+-- shortcut: 200 lignes au plus, sans pagination (la recherche et le filtre suffisent pour la liste d'attente), à revoir au-delà de quelques milliers de comptes.
+create function public.lister_comptes(p_etat text default null, p_recherche text default null)
+returns table (id uuid, pseudo text, email text, etat text, cree_le timestamptz, derniere_connexion timestamptz)
+language plpgsql stable security definer set search_path = ''
+as $$
+begin
+  if not public.est_admin() then
+    raise exception 'Réservé à l''administration.';
+  end if;
+  if p_etat is not null and p_etat not in ('en_attente', 'actif', 'suspendu') then
+    raise exception 'État inconnu.';
+  end if;
+  return query
+    select c.id, c.pseudo, u.email::text, c.etat, c.cree_le, u.last_sign_in_at
+    from public.compte c join auth.users u on u.id = c.id
+    where (p_etat is null or c.etat = p_etat)
+      and (coalesce(p_recherche, '') = '' or position(lower(p_recherche) in lower(c.pseudo)) > 0 or position(lower(p_recherche) in lower(u.email)) > 0)
+    order by (c.etat = 'en_attente') desc, c.cree_le, c.id
+    limit 200;
+end
+$$;
+
+-- Fait entrer des comptes en liste d'attente (story 7.2, FR38, FR39) : 50 au plus par appel, ceux qui ne sont plus en_attente sont
+-- ignorés (un second clic ne fait rien). Chacun passe actif (son pseudo se fige : changer_pseudo ne vaut que pour en_attente), une
+-- ligne moderation porte le motif, et entree_prevenue_le est posée ici, avant l'envoi : le site écrit seul à ceux qu'elle rend
+-- (id, adresse), un e-mail perdu plutôt qu'un doublon. Rend aussi leurs adresses à l'admin, qui les lit déjà dans lister_comptes.
+create function public.faire_entrer(p_comptes uuid[], p_motif text)
+returns table (compte uuid, email text)
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_motif text := btrim(coalesce(p_motif, ''));
+begin
+  if not public.est_admin() then
+    raise exception 'Réservé à l''administration.';
+  end if;
+  if coalesce(cardinality(p_comptes), 0) not between 1 and 50 then
+    raise exception 'Choisis de 1 à 50 comptes.';
+  end if;
+  if char_length(v_motif) not between 1 and 500 then
+    raise exception 'Le motif fait 1 à 500 caractères.';
+  end if;
+  -- Verrou dans l'ordre des id : deux admins qui se croisent ne s'interbloquent pas.
+  perform 1 from public.compte c where c.id = any(p_comptes) and c.etat = 'en_attente' order by c.id for update;
+  return query
+    with e as (
+      update public.compte c set etat = 'actif', etat_le = now(), entree_prevenue_le = now()
+      where c.id = any(p_comptes) and c.etat = 'en_attente' returning c.id),
+    m as (
+      insert into public.moderation (action, compte_id, motif) select 'entree', e.id, v_motif from e returning 1)
+    select e.id, u.email::text from e join auth.users u on u.id = e.id;
+end
+$$;
+
+-- Suspend un compte actif (story 7.3, FR4, FR31) : il passe suspendu (compte_actif() le refuse alors partout : créer, s'inscrire,
+-- déposer…), une ligne moderation porte le motif, et ses campagnes non publiées expirent par expirer_campagne. Ses résultats déjà
+-- publiés restent lisibles. Rend l'adresse du compte, que le site écrit ensuite (motif et recours). Les chemins que rend
+-- expirer_campagne ne sont pas effacés ici : objets_abandonnes (story 6.6) rend à son prochain passage les objets d'une campagne
+-- expirée, et le cron envoie les e-mails de la story 6.1 (expirations_a_prevenir). Verrou du compte puis de chaque campagne, dans l'ordre des id.
+-- shortcut: ses participations à des campagnes d'autres Boss restent (il ne peut plus déposer, son dépôt déjà fait est jugé) ; à revoir si ybdn veut le retirer.
+create function public.suspendre_compte(p_compte uuid, p_motif text)
+returns text
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_motif text := btrim(coalesce(p_motif, ''));
+  v_etat text;
+  v_id uuid;
+begin
+  if not public.est_admin() then
+    raise exception 'Réservé à l''administration.';
+  end if;
+  if char_length(v_motif) not between 1 and 500 then
+    raise exception 'Le motif fait 1 à 500 caractères.';
+  end if;
+  if p_compte = auth.uid() then
+    raise exception 'Tu ne peux pas suspendre ton propre compte.';
+  end if;
+  select etat into v_etat from public.compte where id = p_compte for update;
+  if not found then
+    raise exception 'Compte introuvable.';
+  end if;
+  if v_etat <> 'actif' then
+    raise exception 'Seul un compte actif se suspend.';
+  end if;
+  update public.compte set etat = 'suspendu', etat_le = now() where id = p_compte;
+  insert into public.moderation (action, compte_id, motif) values ('suspension', p_compte, v_motif);
+  for v_id in select id from public.campagne where boss_id = p_compte and statut in ('brouillon', 'ouverte', 'deliberation', 'prete') order by id loop
+    perform public.expirer_campagne(v_id);
+  end loop;
+  return (select email::text from auth.users where id = p_compte);
+end
+$$;
+
+-- Rétablit un compte suspendu (story 7.3) : il redevient actif, une ligne moderation porte le motif, et la fonction rend son adresse
+-- pour l'e-mail de rétablissement. Une campagne expirée à la suspension le reste (expirer_campagne est sans retour).
+create function public.retablir_compte(p_compte uuid, p_motif text)
+returns text
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_motif text := btrim(coalesce(p_motif, ''));
+  v_etat text;
+begin
+  if not public.est_admin() then
+    raise exception 'Réservé à l''administration.';
+  end if;
+  if char_length(v_motif) not between 1 and 500 then
+    raise exception 'Le motif fait 1 à 500 caractères.';
+  end if;
+  select etat into v_etat from public.compte where id = p_compte for update;
+  if not found then
+    raise exception 'Compte introuvable.';
+  end if;
+  if v_etat <> 'suspendu' then
+    raise exception 'Seul un compte suspendu se rétablit.';
+  end if;
+  update public.compte set etat = 'actif', etat_le = now() where id = p_compte;
+  insert into public.moderation (action, compte_id, motif) values ('retablissement', p_compte, v_motif);
+  return (select email::text from auth.users where id = p_compte);
+end
+$$;
+
+-- Campagnes pour /admin/campagnes (story 7.4) : titre, slug, statut, Boss et blocage, rien du code, des audits ni des rapports (AD-3).
+-- Filtrées par un morceau de titre, de slug ou de pseudo du Boss (sans joker, sans casse) ; les bloquées d'abord, puis les plus récentes.
+-- shortcut: 200 lignes au plus, sans pagination (la recherche suffit à retrouver une campagne signalée), à revoir au-delà de quelques milliers de campagnes.
+create function public.lister_campagnes(p_recherche text default null)
+returns table (id uuid, slug text, titre text, statut text, boss_pseudo text, bloquee_le timestamptz, motif_blocage text)
+language plpgsql stable security definer set search_path = ''
+as $$
+begin
+  if not public.est_admin() then
+    raise exception 'Réservé à l''administration.';
+  end if;
+  return query
+    select c.id, c.slug, c.titre, c.statut, coalesce(b.pseudo, 'compte supprimé'), c.bloquee_le, c.motif_blocage
+    from public.campagne c left join public.compte b on b.id = c.boss_id
+    where coalesce(p_recherche, '') = '' or position(lower(p_recherche) in lower(c.titre)) > 0
+      or position(lower(p_recherche) in c.slug) > 0 or position(lower(p_recherche) in lower(coalesce(b.pseudo, ''))) > 0
+    order by (c.bloquee_le is not null) desc, c.cree_le desc, c.id
+    limit 200;
+end
+$$;
+
+-- Bloque une campagne (story 7.4, FR37, AD-10) : bloquee_le et motif_blocage sont posés, une ligne moderation porte le motif, et la
+-- fonction rend l'adresse du Boss (null si son compte est supprimé : pas d'e-mail), que le site écrit ensuite (motif, recours). Le
+-- blocage gèle sans rien détruire : campagne_vivante et la vue publique la refusent, l'échéance court (expirer_campagne s'applique
+-- quand même). Refusée pour une campagne expirée (code effacé, déjà invisible : rien à geler) ; publiée et archivée se bloquent
+-- (le classement public se retire). Une campagne bloquée en délibération : prive n'envoie plus de lot et clôture sans la rendre prête.
+create function public.bloquer_campagne(p_campagne uuid, p_motif text)
+returns table (email text, titre text)
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_motif text := btrim(coalesce(p_motif, ''));
+  v_c public.campagne%rowtype;
+begin
+  if not public.est_admin() then
+    raise exception 'Réservé à l''administration.';
+  end if;
+  if char_length(v_motif) not between 1 and 500 then
+    raise exception 'Le motif fait 1 à 500 caractères.';
+  end if;
+  select * into v_c from public.campagne where id = p_campagne for update;
+  if not found then
+    raise exception 'Campagne introuvable.';
+  end if;
+  if v_c.statut = 'expiree' then
+    raise exception 'Une campagne expirée ne se bloque pas.';
+  end if;
+  if v_c.bloquee_le is not null then
+    raise exception 'Cette campagne est déjà bloquée.';
+  end if;
+  update public.campagne set bloquee_le = now(), motif_blocage = v_motif where id = p_campagne;
+  insert into public.moderation (action, campagne_id, motif) values ('blocage', p_campagne, v_motif);
+  return query select (select u.email::text from auth.users u where u.id = v_c.boss_id), v_c.titre;
+end
+$$;
+
+-- Débloque une campagne (story 7.4) : bloquee_le et motif_blocage reviennent à null, sans autre effet (statut, dépôts, audits, clé
+-- intacts) ; une ligne moderation porte le motif et la fonction rend l'adresse du Boss. Le Boss relance ou termine alors la
+-- délibération. Une campagne bloquée puis expirée par le cron se débloque aussi (elle reste expirée).
+create function public.debloquer_campagne(p_campagne uuid, p_motif text)
+returns table (email text, titre text)
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_motif text := btrim(coalesce(p_motif, ''));
+  v_c public.campagne%rowtype;
+begin
+  if not public.est_admin() then
+    raise exception 'Réservé à l''administration.';
+  end if;
+  if char_length(v_motif) not between 1 and 500 then
+    raise exception 'Le motif fait 1 à 500 caractères.';
+  end if;
+  select * into v_c from public.campagne where id = p_campagne for update;
+  if not found then
+    raise exception 'Campagne introuvable.';
+  end if;
+  if v_c.bloquee_le is null then
+    raise exception 'Cette campagne n''est pas bloquée.';
+  end if;
+  update public.campagne set bloquee_le = null, motif_blocage = null where id = p_campagne;
+  insert into public.moderation (action, campagne_id, motif) values ('deblocage', p_campagne, v_motif);
+  return query select (select u.email::text from auth.users u where u.id = v_c.boss_id), v_c.titre;
+end
+$$;
+
+-- Motif d'une campagne bloquée, pour sa page (story 7.4) : rendu au Boss et aux inscrits seulement, la fonction revérifie (la vue
+-- publique ne montre plus la campagne, et le motif n'est dans aucune vue). Aucune ligne pour tout autre appelant : le 404 reste.
+create function public.lire_blocage(p_slug text)
+returns table (titre text, motif_blocage text)
+language sql stable security definer set search_path = ''
+as $$
+  select c.titre, c.motif_blocage from public.campagne c
+  where c.slug = p_slug and c.bloquee_le is not null and c.statut <> 'expiree'
+    and (c.boss_id = auth.uid() or exists (select 1 from public.participation p where p.campagne_id = c.id and p.compte_id = auth.uid() and p.etat = 'inscrit'))
+$$;
+
+-- Signalements (story 7.1, FR36) -------------------------------------------------------------------------------------------------
+
+-- Signale une campagne (compte actif, 5 signalements par 24 h et par compte). Elle doit être visible de l'appelant, comme dans
+-- campagne_phase : ni brouillon, ni expirée, ni bloquée, et sur invitation seulement pour un inscrit ; sinon le même message fixe
+-- d'introuvable (ne révèle rien). Le lien est celui de la page, posé ici. Plusieurs signalements d'une même campagne sont permis :
+-- la limite de débit les borne.
+create function public.signaler(p_campagne uuid, p_motif text)
+returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_motif text := btrim(coalesce(p_motif, ''));
+  v_c public.campagne%rowtype;
+begin
+  select * into v_c from public.campagne where id = p_campagne for update;
+  if not found or v_c.statut in ('brouillon', 'expiree') or v_c.bloquee_le is not null
+    or (v_c.visibilite = 'invitation'
+      and not exists (select 1 from public.participation where campagne_id = p_campagne and compte_id = auth.uid() and etat = 'inscrit')) then
+    raise exception 'Campagne introuvable.' using errcode = 'CT404';
+  end if;
+  if not public.compte_actif() then
+    raise exception 'Ton compte n''est pas actif.';
+  end if;
+  if char_length(v_motif) not between 1 and 500 then
+    raise exception 'Le motif fait 1 à 500 caractères.';
+  end if;
+  if public.consommer_debit(encode(sha256(convert_to(auth.uid()::text || ':compte', 'UTF8')), 'hex'), 'signalement', 5, 86400) > 0 then
+    raise exception 'Trop de signalements depuis ton compte. Réessaie plus tard.' using errcode = 'CT429';
+  end if;
+  insert into public.signalement (auteur_id, campagne_id, lien, motif) values (auth.uid(), p_campagne, '/campagnes/' || v_c.slug, v_motif);
+end
+$$;
+
+-- Signalements pour /admin/signalements : motif, lien, titre, thème et brief de la campagne (ybdn lit ce qui est signalé même sur une
+-- campagne sur invitation, dont le lien répond 404), état et décision, rien du code, des audits ni des rapports (AD-3), ni l'auteur. Les ouverts d'abord, puis les plus récents.
+-- shortcut: 200 lignes au plus, sans pagination, à revoir si les signalements traités s'accumulent au point de cacher d'anciens ouverts.
+create function public.lister_signalements()
+returns table (id uuid, titre text, theme text, brief text, lien text, motif text, etat text, decision text, cree_le timestamptz, traite_le timestamptz)
+language plpgsql stable security definer set search_path = ''
+as $$
+begin
+  if not public.est_admin() then
+    raise exception 'Réservé à l''administration.';
+  end if;
+  return query
+    select s.id, c.titre, c.theme, c.brief, s.lien, s.motif, s.etat, s.decision, s.cree_le, s.traite_le
+    from public.signalement s join public.campagne c on c.id = s.campagne_id
+    order by (s.etat = 'ouvert') desc, s.cree_le desc, s.id
+    limit 200;
+end
+$$;
+
+-- Traite un signalement ouvert : la décision (1 à 500 caractères) est écrite, il passe traite, et la fonction rend l'adresse de
+-- l'auteur pour l'e-mail « suite d'un signalement ». Un second traitement est refusé (un acte de ybdn = un e-mail).
+create function public.traiter_signalement(p_signalement uuid, p_decision text)
+returns table (email text, titre text)
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_decision text := btrim(coalesce(p_decision, ''));
+  v_s public.signalement%rowtype;
+begin
+  if not public.est_admin() then
+    raise exception 'Réservé à l''administration.';
+  end if;
+  if char_length(v_decision) not between 1 and 500 then
+    raise exception 'La décision fait 1 à 500 caractères.';
+  end if;
+  select * into v_s from public.signalement where id = p_signalement for update;
+  if not found then
+    raise exception 'Signalement introuvable.';
+  end if;
+  if v_s.etat <> 'ouvert' then
+    raise exception 'Ce signalement est déjà traité.';
+  end if;
+  update public.signalement set etat = 'traite', decision = v_decision, traite_le = now() where id = p_signalement;
+  return query select (select u.email::text from auth.users u where u.id = v_s.auteur_id), (select c.titre from public.campagne c where c.id = v_s.campagne_id);
+end
 $$;
