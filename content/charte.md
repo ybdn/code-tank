@@ -36,7 +36,7 @@ Si un tiers réclame des droits sur le code que tu as déposé, c'est toi qui en
 
 Tu restes titulaire de tous tes droits. Ni ybdn, ni le Boss, ni Code Tank n'acquièrent aucun droit sur ton code. Ni ton compte, ni ton inscription, ni ton dépôt ne valent licence.
 
-Tu autorises seulement, gratuitement, jusqu'à l'effacement de ton code (30 jours après la publication des résultats)&nbsp;:
+Tu autorises seulement, gratuitement, jusqu'à l'effacement de ton code (30 jours après la publication des résultats, ou à l'expiration de la campagne si les résultats ne sont pas publiés)&nbsp;:
 
 - l'hébergement de ton archive&nbsp;;
 - son contrôle automatique&nbsp;;
@@ -72,7 +72,7 @@ Ne sont pas publics&nbsp;: ton e-mail, ton code et ton rapport détaillé.
 
 ## 8. Tes données
 
-Tout est détaillé dans la politique de confidentialité du site. Ton code est effacé 30 jours après la publication des résultats. Pour exercer tes droits ou poser une question&nbsp;: `support@ybdn.io`.
+Tout est détaillé dans la politique de confidentialité du site. Ton code est effacé 30 jours après la publication des résultats, ou à l'expiration de la campagne si les résultats ne sont pas publiés. Pour exercer tes droits ou poser une question&nbsp;: `support@ybdn.io`.
 
 Tu peux supprimer ton compte à tout moment, par un bouton dans ton compte, avec confirmation, à effet immédiat.
 

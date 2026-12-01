@@ -18,12 +18,12 @@ Elles viennent de toi, de GitHub (connexion) et, pour les audits, des résultats
 | Donnée | Finalité | Lieu | Durée |
 |---|---|---|---|
 | Identifiant GitHub et e-mail de connexion (aucun accès à tes dépôts) | Ouvrir ton compte, un seul par identité GitHub | Supabase (UE) | Durée de vie du compte (voir § 6) |
-| Pseudo | Affichage public (campagnes, classement, résultats). C'est la seule donnée de candidat publique. | Supabase (UE) | Tant que le compte existe&nbsp;; ensuite «&nbsp;candidat supprimé&nbsp;» ou «&nbsp;compte supprimé&nbsp;» |
+| Pseudo | Affichage public (campagnes, classement, résultats). Seules données de candidat publiques&nbsp;: le pseudo, et au classement les scores, le rang et les décisions du Boss avec leur justification. | Supabase (UE) | Tant que le compte existe&nbsp;; ensuite «&nbsp;candidat supprimé&nbsp;» ou «&nbsp;compte supprimé&nbsp;» |
 | Déclarations de charte (date de version) et de majorité (18 ans ou plus) | Preuve de ce que tu as accepté, réserver le service aux majeurs | Supabase (UE) | Tant que le compte existe |
 | État du compte, motifs de modération (entrée, suspension, rétablissement) | Te dire pourquoi, par e-mail, et garder la trace de la décision. Intérêt légitime (protéger les autres utilisateurs). | Supabase (UE), Brevo (e-mail) | Tant que le compte existe |
 | Date de dernière connexion | Supprimer les comptes inactifs | Supabase (UE) | Tant que le compte existe |
 | Archive zip de ton code, archive filtrée (sans binaires, images ni fichiers exclus) et liste des fichiers exclus | Contrôler le dépôt, le faire analyser par le jury d'IA, le mettre à disposition du Boss | Supabase (UE), temporairement Vercel (contrôles et jury), Anthropic (voir § 4) | Voir § 6&nbsp;: effacées 30 jours après la publication des résultats |
-| Présentation (500 caractères), «&nbsp;demande&nbsp;» au jury (80 caractères, facultative), type de code, déclaration du droit de déposer | Présenter ton projet au jury et au Boss&nbsp;; contrôler la licence | Supabase (UE), Anthropic (présentation) | Tant que le compte existe |
+| Présentation (500 caractères), «&nbsp;demande&nbsp;» au jury (80 caractères, facultative), type de code, déclaration du droit de déposer | Présenter ton projet au jury et au Boss&nbsp;; contrôler la licence | Supabase (UE), Anthropic (présentation et demande) | Tant que le compte existe |
 | Empreinte SHA-256 de l'archive, nombre de fichiers, tokens estimés | Preuve de ce qui a été jugé | Supabase (UE) | Tant que le compte existe |
 | Alertes de manipulation et d'intégrité relevées dans le code (fichier minifié, script d'installation…) | Contrôles automatiques du dépôt. Intérêt légitime (intégrité du jury). | Supabase (UE) | Tant que le compte existe&nbsp;; les alertes ne sont lues que du Boss juge |
 | Rapports, scores, notes par critère, entretiens du jury d'IA | Résultat de la campagne | Supabase (UE) | Tant que le compte existe&nbsp;; scores et notes restent sur la ligne anonymisée du classement |
@@ -85,7 +85,7 @@ Nous te demandons de ne déposer aucun secret et aucun code confidentiel.
 | Donnée | Durée |
 |---|---|
 | Compte (identifiant GitHub, e-mail, pseudo, déclarations) | Durée de vie du compte. Sans connexion depuis 24 mois&nbsp;: prévenu par e-mail, puis supprimé 30 jours après, sauf connexion de ta part. |
-| Archive zip et archive filtrée | Effacées 30 jours après la publication des résultats. Campagne non publiée à sa date de résultats&nbsp;: effacées à son expiration. Dépôt retiré ou compte supprimé&nbsp;: effacées avec lui. Dépôt refusé par les contrôles ou non traité&nbsp;: effacé sous 24 heures. |
+| Archive zip et archive filtrée | Effacées 30 jours après la publication des résultats. Campagne non publiée à sa date de résultats&nbsp;: effacées à son expiration. Dépôt retiré ou compte supprimé&nbsp;: effacées avec lui. Dépôt refusé par les contrôles&nbsp;: effacé au refus&nbsp;; si cet effacement échoue, ou si le dépôt n'est pas traité, sous 48 heures au plus. |
 | Présentation, demande, empreinte, rapports, entretiens, votes, décisions | Tant que le compte existe. Après suppression du compte, ne restent que les scores, notes par critère, rang et décisions publiques, sur la ligne «&nbsp;candidat supprimé&nbsp;». |
 | Clé API du Boss | Effacée à la fin de la délibération, à l'expiration ou à la suppression de la campagne. |
 | Signalements | Avec le compte&nbsp;; un signalement traité est effacé un an après son traitement. |
@@ -115,7 +115,7 @@ Nous n'utilisons que les cookies strictement nécessaires à ta connexion. Aucun
 
 - Connexion par GitHub avec les permissions minimales&nbsp;; droits vérifiés côté serveur et par la sécurité au niveau des lignes de la base.
 - Archives en stockage privé, accès par liens signés de courte durée. Ton code n'est jamais exécuté.
-- Clé API du Boss chiffrée dans Supabase Vault, jamais dans le navigateur ni dans les journaux&nbsp;; clés du service côté serveur seulement.
+- Clé API du Boss saisie dans un formulaire, envoyée au serveur puis chiffrée dans Supabase Vault&nbsp;; jamais stockée dans le navigateur ni écrite dans les journaux&nbsp;; clés du service côté serveur seulement.
 - Limite de débit sur les routes sensibles, en-têtes de sécurité et politique de sécurité du contenu.
 
 ## 11. Mineurs
