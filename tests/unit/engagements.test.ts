@@ -8,8 +8,8 @@ describe('engagements du Boss', () => {
   it('le texte et la version changent ensemble', () => {
     const empreinte = createHash('sha256').update(ENGAGEMENTS.join('\n')).digest('hex')
     expect({ version: ENGAGEMENTS_VERSION, empreinte }).toEqual({
-      version: '2026-11-26',
-      empreinte: '29752bc76620000bbcce0031ec6973cf11485f93757ac95772d4ca07875f8525',
+      version: '2026-12-01',
+      empreinte: 'c324d302fe6a0fcaf00353aa3598d963f44a2241c85614da87481a094e7f455c',
     })
   })
 })
