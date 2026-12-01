@@ -10,10 +10,11 @@ if (error.value?.statusCode === 404) throw createError({ statusCode: 404, status
 useHead({ title: () => data.value?.titre ?? 'Campagne' })
 // Classement public (story 5.5), lu seulement une fois la campagne publiée ; la base le rend à tous si elle est publique, au Boss et
 // aux inscrits sinon (liste vide pour les autres). Le lien vers ses résultats n'est proposé qu'à l'inscrit.
-const publiee = data.value?.statut === 'publiee'
+const estPubliee = (s?: string) => s === 'publiee' || s === 'archivee'
+const publiee = estPubliee(data.value?.statut)
 const { data: classement, refresh: lireClassement } = await useFetch<LigneClassementPublique[]>(`/api/campagnes/${encodeURIComponent(data.value?.slug ?? '')}/classement`, { immediate: publiee, default: () => [] })
 // Page ouverte avant la publication : le classement est lu quand actualiser() reçoit le statut publiee.
-watch(() => data.value?.statut, (s) => { if (s === 'publiee' && !publiee) lireClassement() })
+watch(() => data.value?.statut, (s) => { if (estPubliee(s) && !publiee) lireClassement() })
 const nomJure = (j: string) => j[0]!.toUpperCase() + j.slice(1)
 
 // Inscription (story 2.3) : la page ne propose que l'action que sinscrire ou se_desinscrire accepteront, sinon une phrase
@@ -135,7 +136,7 @@ async function agir(methode: 'POST' | 'DELETE', fait: string) {
         <p class="lead">{{ data.theme }}</p>
         <p>Campagne de {{ data.boss_pseudo }}, {{ data.role_boss === 'juge' ? 'qui la juge' : 'qui la joue avec vous' }}.</p>
 
-        <template v-if="data.statut === 'publiee'">
+        <template v-if="estPubliee(data.statut)">
           <h2>Résultats</h2>
           <p v-if="data.inscrit"><NuxtLink class="btn btn--primary" :to="`/campagnes/${data.slug}/resultat`">Lire mon entretien et mon rapport</NuxtLink></p>
           <p v-if="!classement.length">Aucun classement à afficher.</p>

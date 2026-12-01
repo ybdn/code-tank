@@ -55,7 +55,10 @@ create table public.compte (
   role text not null default 'membre' check (role in ('membre', 'admin')),
   etat text not null check (etat in ('en_attente', 'actif', 'suspendu')),
   etat_le timestamptz not null default now(),
-  cree_le timestamptz not null default now()
+  cree_le timestamptz not null default now(),
+  -- E-mail « suppression dans 30 jours sans connexion » (story 6.5, AD-12) : posé par reserver_inactivite seule, avant l'envoi ;
+  -- remis à null par reinitialiser_inactivite quand le compte se reconnecte.
+  prevenu_inactivite_le timestamptz
 );
 -- Unique sans tenir compte de la casse : « Ada » et « ada » sont le même pseudo.
 create unique index compte_pseudo_unique on public.compte (lower(pseudo));
@@ -67,7 +70,8 @@ create unique index compte_pseudo_unique on public.compte (lower(pseudo));
 create table public.campagne (
   id uuid primary key default gen_random_uuid(),
   slug text not null unique check (slug ~ '^[a-z0-9]+(-[a-z0-9]+)*$' and char_length(slug) <= 60),
-  boss_id uuid not null references public.compte,
+  -- Nul quand le compte du Boss est supprimé (story 6.4) : la campagne publiée ou archivée reste lisible, l'expirée aussi.
+  boss_id uuid references public.compte,
   titre text not null check (char_length(titre) between 1 and 120),
   theme text not null check (char_length(theme) between 1 and 200),
   brief text not null check (char_length(brief) between 1 and 2000),
@@ -98,6 +102,10 @@ create table public.campagne (
   fin_prevenue_le timestamptz,
   -- Publication des résultats (story 5.5) : posée par publier_campagne seule, avec le passage à publiee ; null avant.
   publiee_le timestamptz,
+  -- Cycle de vie (epic 6, AD-12) : rappel du Boss 3 jours avant l'échéance (story 6.2) et e-mail « campagne expirée » au Boss et
+  -- aux participants (story 6.1), posés par reserver_envoi seule, avant l'envoi ; null tant que l'envoi n'est pas réservé.
+  rappel_prevenu_le timestamptz,
+  expiration_prevenue_le timestamptz,
   constraint campagne_dates_ordre check (ouverture_inscriptions < cloture_depot and cloture_depot < date_resultats),
   -- Jours comptés à l'heure de Paris, comme le formulaire, quel que soit le fuseau de la session (UTC sous PostgREST) :
   -- 30 jours qui traversent le passage à l'heure d'hiver ne deviennent pas 30 jours et 1 heure.
@@ -113,11 +121,11 @@ create unique index campagne_active_unique on public.campagne (boss_id)
   where statut in ('brouillon', 'ouverte', 'deliberation', 'prete');
 
 -- Participation (SPECS § 13, story 2.3) : écrite par sinscrire et se_desinscrire seulement. Une réinscription après retrait
--- remet la même ligne à inscrit. compte_id devient nul à la suppression du compte (AD-11 tranchera le reste).
+-- remet la même ligne à inscrit. supprimer_compte (story 6.4) vide tout avant : compte_id passe à nul sur les lignes gardées ; sans elle, supprimer un compte qui a des participations échoue.
 create table public.participation (
   id uuid primary key default gen_random_uuid(),
   campagne_id uuid not null references public.campagne on delete cascade,
-  compte_id uuid references public.compte on delete set null,
+  compte_id uuid references public.compte,
   etat text not null default 'inscrit' check (etat in ('inscrit', 'retire')),
   connaissance_envoi_le timestamptz not null,
   inscrit_le timestamptz not null default now(),
@@ -156,9 +164,11 @@ create table public.reception (
 create table public.depot (
   id uuid primary key default gen_random_uuid(),
   participation_id uuid not null unique references public.participation on delete cascade,
-  chemin_stockage text not null check (chemin_stockage ~ '^[0-9a-f-]{36}/[0-9a-f-]{36}/[0-9a-f-]{36}\.zip$'),
+  -- Les colonnes qui identifient le candidat ou son code sont nullables : supprimer_compte les vide (story 6.4) quand la ligne
+  -- reste dans le classement d'une campagne publiée ; nb_tokens_*, trop_gros et note_outillage restent avec le score.
+  chemin_stockage text check (chemin_stockage ~ '^[0-9a-f-]{36}/[0-9a-f-]{36}/[0-9a-f-]{36}\.zip$'),
   chemin_filtre text check (chemin_filtre ~ '^[0-9a-f-]{36}/[0-9a-f-]{36}/[0-9a-f-]{36}\.filtre\.zip$'),
-  sha256 text not null check (sha256 ~ '^[0-9a-f]{64}$'),
+  sha256 text check (sha256 ~ '^[0-9a-f]{64}$'),
   nb_fichiers integer not null check (nb_fichiers >= 0),
   fichiers_exclus jsonb not null default '[]' check (jsonb_typeof(fichiers_exclus) = 'array'),
   nb_tokens_estime integer not null check (nb_tokens_estime between 0 and 100000),
@@ -168,9 +178,9 @@ create table public.depot (
   note_outillage integer check (note_outillage between 0 and 10),
   alerte_manipulation boolean not null default false,
   alertes_integrite jsonb not null default '[]' check (jsonb_typeof(alertes_integrite) = 'array'),
-  presentation text not null check (char_length(presentation) between 1 and 500),
+  presentation text check (char_length(presentation) between 1 and 500),
   demande text check (char_length(demande) between 1 and 80),
-  droit_declare_le timestamptz not null,
+  droit_declare_le timestamptz,
   depose_le timestamptz not null default now()
 );
 
@@ -197,22 +207,22 @@ create table public.audit (
 );
 
 -- Engagements du Boss au lancement (story 4.3, SPECS § 6) : une ligne par lancement, versionnée et datée, écrite par
--- lancer_deliberation seule. `version` : celle du texte des trois engagements affiché par le site.
+-- lancer_deliberation seule ; compte_id nul si le compte est supprimé (story 6.4). `version` : celle du texte des trois engagements affiché par le site.
 create table public.engagement (
   id uuid primary key default gen_random_uuid(),
   campagne_id uuid not null references public.campagne on delete cascade,
-  compte_id uuid not null references public.compte,
+  compte_id uuid references public.compte on delete set null,
   version text not null check (char_length(version) between 1 and 40),
   accepte_le timestamptz not null default now()
 );
 
 -- Téléchargement d'une archive filtrée par le Boss juge (story 5.1, SPECS § 7, AD-9) : qui, quoi, quand. Écrite par
--- journaliser_telechargement seule, lue par personne depuis le site. La trace survit au retrait du dépôt (depot_id nul).
+-- journaliser_telechargement seule, lue par personne depuis le site. La trace survit au retrait du dépôt (depot_id nul) et à la suppression du compte (compte_id nul).
 create table public.telechargement (
   id uuid primary key default gen_random_uuid(),
   campagne_id uuid not null references public.campagne on delete cascade,
   depot_id uuid references public.depot on delete set null,
-  compte_id uuid not null references public.compte,
+  compte_id uuid references public.compte on delete set null,
   telecharge_le timestamptz not null default now()
 );
 

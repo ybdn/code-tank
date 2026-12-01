@@ -99,7 +99,7 @@ pnpm build
   `prete` se voit tout de suite, et ce constat envoie l'e-mail de fin). Juste après un lancement, l'appel d'ouverture consomme la
   minute de la limite : un Actualiser dans la minute répond `attente`, ce qui est voulu (le lancement vient d'appeler le jury).
 - E-mail « délibération terminée » (story 4.7, AD-12) : `GET /api/boss/[slug]` d'une campagne `prete` pas encore prévenue, et le
-  cron, appellent `prevenirFin` (`server/utils/fin.ts`) : `reserver_envoi` pose `fin_prevenue_le` et rend l'adresse du Boss
+  cron, appellent `prevenirFin` (`server/utils/fin.ts`) : `reserver_envoi(campagne)` (type `fin`) pose `fin_prevenue_le` et rend l'adresse du Boss
   au seul gagnant (rôle de service), qui envoie (`courrielFin`, `envoyerCourriel`). Un envoi en échec n'est pas rejoué
   (un e-mail perdu plutôt qu'un doublon) ; l'adresse n'est ni renvoyée ni journalisée.
 - Dépôts du Boss (story 5.1, AD-9) : en `deliberation` ou `prete`, `GET /api/boss/[slug]` renvoie aussi `depots`
@@ -169,11 +169,45 @@ pnpm build
 - `server/utils/anthropic.ts` : `formeCleValide` et `verifierCle` (count_tokens, délai de 10 s, aucun SDK, réponse jamais lue).
 - `server/utils/jury.ts` : `appelerJury`, réveil du jury (dépôt privé) par `POST <NUXT_JURY_URL>`, jamais bloquant.
 - `server/utils/conservation.ts` : `verifierCron`, contrôle de `CRON_SECRET` en temps constant (**404** sinon).
-  `GET /api/cron/conservation`, appelée chaque jour par le planificateur de Vercel (`vercel.json`) : aucune tâche de
-  conservation encore (epic 6) ; elle réveille le jury (`appelerJury`, sans attendre ni échouer avec lui, filet d'AD-7), puis appelle
+  `GET /api/cron/conservation`, appelée chaque jour par le planificateur de Vercel (`vercel.json`) : les tâches de
+  conservation arrivent avec l'epic 6 (expiration, rappel et archivage ci-dessous ; la suppression des comptes inactifs ci-dessous ; les purges ci-dessous) ; elle réveille le jury (`appelerJury`, sans attendre ni échouer avec lui, filet d'AD-7), puis appelle
   `cloturer_cles_expirees` (story 4.6) : toute clé du Boss de plus de 48 h, ou dont la campagne n'est plus en `deliberation`, est
-  clôturée de force (sans effet sous 48 h, revérifié sous le verrou), une campagne en erreur ne bloquant pas les suivantes ; enfin, il prévient le Boss de chaque campagne `prete` pas encore prévenue (`fins_a_prevenir`, `prevenirFin`). Réponse `{ cles_cloturees, echecs, fins_prevenues, resultats_prevenus }` (story 5.5 : `resultats_a_prevenir`, `prevenirResultats`). Le cron étant quotidien, une clé vit au plus 48 h + 24 h.
-- `server/utils/courriel.ts` : `envoyerCourriel`, envoi d'un e-mail texte signé depuis `code-tank@ybdn.io` ; `courrielFin`, objet et texte de l'e-mail « délibération terminée ».
+  clôturée de force (sans effet sous 48 h, revérifié sous le verrou), une campagne en erreur ne bloquant pas les suivantes ; enfin, il prévient le Boss de chaque campagne `prete` pas encore prévenue (`fins_a_prevenir`, `prevenirFin`). Réponse `{ cles_cloturees, echecs, fins_prevenues, resultats_prevenus, expirees, archivees, expirations_prevenues, rappels_prevenus, comptes_prevenus, comptes_supprimes, debit_purge, journaux_purges, receptions_refusees }` (story 5.5 : `resultats_a_prevenir`, `prevenirResultats` ; epic 6 : compteurs seuls, jamais une donnée personnelle). Le cron étant quotidien, une clé vit au plus 48 h + 24 h.
+- Cycle de vie (epic 6) : le cron, une fois par jour, appelle `passer_echues('expirer')` (story 6.1 : toute campagne non publiée dont
+  `date_resultats` est passée, bloquée comprise, passe `expiree`, sa clé du Boss est effacée de Vault, ses audits en vol
+  abandonnés, rien n'est publié) et `passer_echues('archiver')` (story 6.3 : toute campagne `publiee` depuis plus de 30 jours passe
+  `archivee`, ses résultats restent lisibles : classement, entretiens, rapports). Chaque passage traite **50 campagnes au plus**
+  (le reste attend le suivant) et rend son compteur avec les chemins du bucket `depots` (zips, archives filtrées, zips de
+  réception) que le cron efface (`effacerObjets`, AD-11) ; les lignes de dépôt restent. Puis il envoie, une seule fois chacun
+  (`reserver_envoi` pose la marque avant l'envoi, `server/utils/cycle.ts`) : « campagne expirée » au Boss et aux participants
+  inscrits (`expiration_prevenue_le`, 50 campagnes au plus par passage), et le rappel du Boss quand l'échéance tombe dans moins de
+  3 jours (`rappel_prevenu_le`, campagne `ouverte`, `deliberation` ou `prete` non bloquée) avec ce qui reste à faire : lancer la
+  délibération, la suivre, voter et verrouiller (Boss juge, `prete`) ou publier. Un échec d'une tâche est journalisé par code et ne
+  fait pas échouer les autres. `expirer_campagne(campagne)` (rôle de service) expire une campagne sans regarder l'échéance et rend
+  ses chemins : la suppression du compte d'un Boss (story 6.4) l'appelle. Une campagne expirée n'est plus active : son Boss en
+  crée une autre.
+- Purges (story 6.6) : `purger_debit()` efface les lignes `debit` de plus de 24 h (10 000 au plus par passage) ; `purger_journaux()`
+  efface `telechargement` et `engagement` d'une campagne terminée depuis plus d'un an (`publiee` et `archivee` : depuis `publiee_le` ;
+  `expiree` : depuis `date_resultats`, aucune colonne ne date l'expiration ; 5 000 lignes de chaque au plus) ; `objets_abandonnes()`
+  refuse (motif `CONTROLE_IMPOSSIBLE`) toute `reception` encore `en_attente` après 3 tentatives ou 24 h, puis rend (500 au plus) les
+  objets du bucket `depots` de plus de 24 h que ni un `depot` (zip, archive filtrée) ni une réception en attente ne cite, que le cron
+  efface par l'API Storage ; un objet resté est rendu au passage suivant. Rôle de service seul.
+- Suppression de compte (story 6.4) : `DELETE /api/compte` (session vérifiée, JSON, corps `{ "confirmation": true }` sinon **400**) appelle
+  `effacerCompte` (`server/utils/conservation.ts`) : `supprimer_compte(compte)` (rôle de service, `for update` sur chaque campagne
+  concernée dans l'ordre des id), effacement des chemins rendus, puis `auth.admin.deleteUser` ; la ligne `compte` part avec l'utilisateur
+  Auth (cascade). Rejouable : un compte déjà vidé rend `{}`. Une participation à une campagne non publiée, ou sans dépôt, disparaît avec
+  son dépôt, ses audits, son vote et sa réception ; une participation avec dépôt à une campagne `publiee` ou `archivee` reste, `compte_id`
+  nul, avec notes par critère, score, rang et décisions publiques (la vue `classement` la dit « candidat supprimé »), tout le reste vidé
+  (colonnes de `depot` nullables, justifications, preuves et répliques des audits, commentaire du Boss) ; le Boss d'une campagne non
+  publiée la fait expirer (`expirer_campagne`, participants prévenus par le cron), et toute campagne du Boss perd son `boss_id`
+  (« compte supprimé »). `engagement` et `telechargement` gardent leur trace, `compte_id` nul. Un audit disparu est refusé par
+  `enregistrer_audit` (CT404, ou CT409 si la campagne a expiré) : prive l'ignore. Page « Mon compte » : bouton, confirmation par case à cocher.
+- Comptes inactifs (story 6.5) : le cron remet à nul `compte.prevenu_inactivite_le` des comptes reconnectés après la marque
+  (`reinitialiser_inactivite`), prévient ceux dont `auth.users.last_sign_in_at` (à défaut `created_at`) date de plus de 24 mois, `en_attente`
+  compris (`inactifs_a_prevenir`, `reserver_inactivite` pose la marque avant l'envoi, `prevenirInactivite`, `courrielInactivite`), puis
+  supprime par `effacerCompte` ceux prévenus depuis plus de 30 jours sans connexion depuis (`inactifs_a_supprimer`). Lots de 50 au plus
+  par étape et par passage ; un échec est journalisé par code et n'arrête pas les autres.
+- `server/utils/courriel.ts` : `envoyerCourriel`, envoi d'un e-mail texte signé depuis `code-tank@ybdn.io` ; `courrielFin`, objet et texte de l'e-mail « délibération terminée » ; `courrielExpiration`, `courrielRappel` et `courrielInactivite` (epic 6).
 - `server/utils/secret.ts` : `SECRET_MIN`, longueur minimale des secrets (32 caractères).
 - `server/utils/session.ts`, `server/utils/publique.ts` : session vérifiée par Auth, lecture anonyme de PostgREST à délai court.
 
@@ -230,7 +264,7 @@ Trois migrations datées du même jour (AD-13) :
   de débit), `verrou` (bail global du jury), `critere` (critères et poids du jury, seule source), `reglage` (ligne unique,
   `mode_acces`), `compte` (né de GitHub, pseudo unique sans tenir compte de la casse, figé une fois le compte actif) et
   `participation` (une ligne par compte et par campagne, `inscrit` ou `retire`, prise de connaissance datée ; `compte_id`
-  nul si le compte est supprimé) et `campagne` (statut = actes d'AD-2, bornes de dates et 10 places par contraintes, une campagne active par Boss par index
+  nul si le compte est supprimé ; `boss_id` de `campagne` aussi) et `campagne` (statut = actes d'AD-2, bornes de dates et 10 places par contraintes, une campagne active par Boss par index
   unique partiel, `bloquee_le` et `motif_blocage` posés par la seule modération) ; bucket privé `depots` (20 Mo, zip
   seulement, aucune politique de stockage), `reception` (une par participation, `en_attente` ou `refusee` avec ses motifs,
   `tentatives`) et `depot` (un seul actif par participation, colonnes du contrôle et des tokens, AD-6).
@@ -279,8 +313,8 @@ Trois migrations datées du même jour (AD-13) :
   final), `terminer_deliberation(compte, campagne)` (Boss, compte actif, `deliberation` sans clé : `echec` pour les audits non
   terminés, puis `prete`) et `cloturer_cles_expirees()` (cron : clés de plus de 48 h ou hors `deliberation`, rend `{ cles_cloturees, echecs }`).
   Suivi (story 4.7) : `progression_deliberation(campagne)` (Boss seul : audits `termines`, `en_cours`, `echecs`, `a_envoyer` et
-  `cout_usd`, la somme de `depense_audits`), `reserver_envoi(campagne)` (pose `fin_prevenue_le` d'une campagne `prete` pas encore
-  prévenue, non bloquée, dont le Boss a une adresse, et rend `{ slug, titre, email }`, null pour tout autre appelant) et `fins_a_prevenir()` (ids des campagnes `prete` non bloquées dont le Boss a une adresse
+  `cout_usd`, la somme de `depense_audits`), `reserver_envoi(campagne, type)` (type `fin`, par défaut : pose `fin_prevenue_le` d'une campagne `prete` pas encore
+  prévenue, non bloquée, dont le Boss a une adresse, et rend `{ slug, titre, email }`, null pour tout autre appelant ; type `rappel` : pose `rappel_prevenu_le`, rend `{ slug, titre, email, date_resultats, etape }` ; type `expiration` : pose `expiration_prevenue_le` d'une campagne `expiree`, rend `{ slug, titre, boss, candidats }`) et `fins_a_prevenir()` (ids des campagnes `prete` non bloquées dont le Boss a une adresse
   non prévenues).
   Jugement (story 5.1, AD-9), `authenticated` seul, gardes dans les fonctions : `depots_du_boss(campagne)` (Boss de la campagne en
   `deliberation` ou `prete`, sinon 0 ligne ; un dépôt actif par participation inscrite, alertes pour le Boss juge seul) et
@@ -297,6 +331,11 @@ Trois migrations datées du même jour (AD-13) :
   Publication (story 5.5), `authenticated` seul : `publier_campagne(campagne)` (Boss, campagne vivante, compte actif, `prete`,
   votes verrouillés du Boss juge ; pose `publiee_le`) ; `reserver_resultats(campagne)` et `resultats_a_prevenir()`, rôle de service
   seul (posent `participation.resultat_prevenu_le`, rendent adresses et campagnes à prévenir).
+  Cycle de vie (stories 6.1 à 6.3), rôle de service seul, jamais `authenticated` : `expirer_campagne(campagne)` (verrou de la
+  campagne ; `brouillon`, `ouverte`, `deliberation` ou `prete` passent `expiree`, la clé est effacée, les audits en vol abandonnés ;
+  rend les chemins à effacer, null si la campagne n'est plus expirable), `archiver_campagne(campagne)` (`publiee` passe `archivee`, rend les
+  chemins des dépôts), `passer_echues('expirer' | 'archiver')` (cron, 50 au plus, rend `{ n, echecs, chemins }`), `rappels_a_prevenir()` et
+  `expirations_a_prevenir()` (ids, 50 au plus). Les vues `classement`, `mon_entretien` et `rapport` lisent aussi `archivee`. `campagne` porte `rappel_prevenu_le` et `expiration_prevenue_le`.
   Le déclencheur `campagne_cle_sortie` efface la clé et `cle_fin` à toute sortie de `deliberation` (`prete`, `expiree`), et
   `campagne_cle_suppression` à la suppression de la campagne (Vault n'a pas de clé étrangère).
   Audits écrits par prive (story 4.4, AD-5, AD-6), toutes `for update` sur la campagne et refusées hors `deliberation` :

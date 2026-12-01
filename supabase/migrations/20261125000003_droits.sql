@@ -192,8 +192,8 @@ revoke all on function public.effacer_cle_sortie(), public.audits_termines(uuid)
 -- n'importe quel compte poserait la marque d'une autre campagne et l'e-mail serait perdu).
 revoke all on function public.progression_deliberation(uuid) from public, anon, service_role;
 grant execute on function public.progression_deliberation(uuid) to authenticated;
-revoke all on function public.reserver_envoi(uuid), public.fins_a_prevenir() from public, anon, authenticated;
-grant execute on function public.reserver_envoi(uuid), public.fins_a_prevenir() to service_role;
+revoke all on function public.reserver_envoi(uuid, text), public.fins_a_prevenir() from public, anon, authenticated;
+grant execute on function public.reserver_envoi(uuid, text), public.fins_a_prevenir() to service_role;
 
 -- Archive filtrée et alertes (story 5.1, AD-9) : telechargement sans politique, sans droit client ni droit du rôle de service
 -- (écrite par journaliser_telechargement seule, lue par personne depuis le site). journaliser_telechargement et depots_du_boss :
@@ -238,3 +238,22 @@ revoke all on public.mon_entretien, public.rapport from service_role;
 grant select on public.mon_entretien, public.rapport to authenticated;
 revoke all on function public.reserver_resultats(uuid), public.resultats_a_prevenir() from public, anon, authenticated;
 grant execute on function public.reserver_resultats(uuid), public.resultats_a_prevenir() to service_role;
+
+-- Cycle de vie (epic 6, stories 6.1 à 6.3) : expiration, rappel et archivage, rôle de service seul, jamais authenticated
+-- (PostgREST les exposerait : n'importe quel compte ferait expirer ou archiver une campagne, ou poserait la marque d'un e-mail).
+-- reserver_envoi est dans la section précédente, avec son paramètre de type.
+revoke all on function public.rappels_a_prevenir(), public.expirations_a_prevenir(), public.expirer_campagne(uuid),
+  public.passer_echues(text), public.archiver_campagne(uuid) from public, anon, authenticated;
+grant execute on function public.rappels_a_prevenir(), public.expirations_a_prevenir(), public.expirer_campagne(uuid),
+  public.passer_echues(text), public.archiver_campagne(uuid) to service_role;
+
+-- Purges (story 6.6) : rôle de service seul (PostgREST les exposerait : n'importe quel compte ferait refuser des réceptions ou purger des journaux).
+revoke all on function public.purger_debit(), public.purger_journaux(), public.objets_abandonnes() from public, anon, authenticated;
+grant execute on function public.purger_debit(), public.purger_journaux(), public.objets_abandonnes() to service_role;
+
+-- Suppression de compte et comptes inactifs (stories 6.4 et 6.5) : rôle de service seul, jamais authenticated (PostgREST les
+-- exposerait : n'importe quel compte ferait supprimer celui d'un autre, ou poserait la marque d'un e-mail).
+revoke all on function public.supprimer_compte(uuid), public.reserver_inactivite(uuid), public.inactifs_a_prevenir(),
+  public.inactifs_a_supprimer(), public.reinitialiser_inactivite() from public, anon, authenticated;
+grant execute on function public.supprimer_compte(uuid), public.reserver_inactivite(uuid), public.inactifs_a_prevenir(),
+  public.inactifs_a_supprimer(), public.reinitialiser_inactivite() to service_role;
