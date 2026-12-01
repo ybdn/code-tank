@@ -17,7 +17,7 @@ export type CampagneBoss = {
   id: string; slug: string; titre: string; theme: string; brief: string; langages: string[]
   visibilite: 'publique' | 'invitation'; role_boss: 'juge' | 'joueur'; max_participants: number
   ouverture_inscriptions: string; cloture_depot: string; date_resultats: string
-  statut: string; regles_figees_le: string | null; bloquee_le: string | null; cree_le: string
+  statut: string; regles_figees_le: string | null; bloquee_le: string | null; motif_blocage: string | null; cree_le: string
   // Lien secret d'une campagne sur invitation (story 2.4), nul pour une publique : lu par le Boss seul.
   jeton_invitation: string | null
   // Compte de l'appelant actif : sinon, ni réglage ni suppression.

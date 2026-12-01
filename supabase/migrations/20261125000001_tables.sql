@@ -58,7 +58,9 @@ create table public.compte (
   cree_le timestamptz not null default now(),
   -- E-mail « suppression dans 30 jours sans connexion » (story 6.5, AD-12) : posé par reserver_inactivite seule, avant l'envoi ;
   -- remis à null par reinitialiser_inactivite quand le compte se reconnecte.
-  prevenu_inactivite_le timestamptz
+  prevenu_inactivite_le timestamptz,
+  -- E-mail « Tu es dans Code Tank » (story 7.2, AD-12) : posé par faire_entrer seule, avec l'entrée et avant l'envoi.
+  entree_prevenue_le timestamptz
 );
 -- Unique sans tenir compte de la casse : « Ada » et « ada » sont le même pseudo.
 create unique index compte_pseudo_unique on public.compte (lower(pseudo));
@@ -248,4 +250,34 @@ create table public.decision (
   justification text not null check (char_length(justification) between 1 and 1000),
   decide_le timestamptz not null default now(),
   constraint decision_unique unique (participation_id, type)
+);
+
+-- Modération (epic 7, AD-3) : une ligne par acte de ybdn, sur un compte (entree, suspension, retablissement : stories 7.2 et 7.3)
+-- ou sur une campagne (blocage, deblocage : story 7.4), avec le motif envoyé à la personne. Écrite par les RPC est_admin() seules,
+-- lue par personne depuis le site ; elle part avec le compte ou la campagne visés.
+create table public.moderation (
+  id uuid primary key default gen_random_uuid(),
+  action text not null check (action in ('entree', 'suspension', 'retablissement', 'blocage', 'deblocage')),
+  compte_id uuid references public.compte on delete cascade,
+  campagne_id uuid references public.campagne on delete cascade,
+  motif text not null check (char_length(motif) between 1 and 500),
+  cree_le timestamptz not null default now(),
+  constraint moderation_cible check (num_nonnulls(compte_id, campagne_id) = 1 and (action in ('blocage', 'deblocage')) = (campagne_id is not null))
+);
+
+-- Signalement (story 7.1, FR36) : un compte signale une campagne qui pose problème, ybdn le traite avec une décision envoyée à l'auteur.
+-- Écrit par signaler et traiter_signalement seules. auteur_id part avec le compte (cascade, comme moderation) : un signalement dont
+-- l'auteur est parti n'a plus de destinataire pour la décision, et le motif est une donnée personnelle qu'on ne garde pas sans lui ;
+-- il part aussi avec la campagne. lien : l'adresse de la page, posée par signaler, jamais reçue. traite_le : début de la purge (un an).
+create table public.signalement (
+  id uuid primary key default gen_random_uuid(),
+  etat text not null default 'ouvert' check (etat in ('ouvert', 'traite')),
+  auteur_id uuid not null references public.compte on delete cascade,
+  campagne_id uuid not null references public.campagne on delete cascade,
+  lien text not null check (char_length(lien) between 1 and 100),
+  motif text not null check (char_length(motif) between 1 and 500),
+  decision text check (char_length(decision) between 1 and 500),
+  cree_le timestamptz not null default now(),
+  traite_le timestamptz,
+  constraint signalement_traite check ((etat = 'traite') = (decision is not null and traite_le is not null))
 );

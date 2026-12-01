@@ -269,7 +269,10 @@ declare
   v_slug text;
   v_contrainte text;
 begin
-  if not public.compte_actif() then
+  -- Verrou partagé sur le compte de l'appelant : une suspension (for update) qui se valide en même temps attend la fin de la
+  -- création et expire aussi la nouvelle campagne, au lieu de la laisser en brouillon sous un Boss suspendu.
+  perform 1 from public.compte where id = auth.uid() and etat = 'actif' for share;
+  if not found then
     raise exception 'Seul un compte actif crée une campagne.';
   end if;
   perform public.verifier_reglages(p_titre, p_theme, p_brief, p_langages, p_visibilite, p_role_boss, p_max_participants,
@@ -1393,7 +1396,8 @@ $$;
 -- 'expiration' (story 6.1) : expiration_prevenue_le ; campagne expiree ; rend { slug, titre, boss, candidats } (adresses, vides si
 --   le compte n'a plus d'adresse : la marque est posée quand même, rien ne reste à réserver) ; candidats = participants inscrits
 --   hors Boss.
--- shortcut: une campagne débloquée après coup redevient réservable (les listes la relistent) ; à trancher avec la story 7.4.
+-- Une campagne bloquée n'est jamais réservée : débloquée (story 7.4), elle redevient réservable à son prochain passage, et le Boss reçoit
+-- alors l'e-mail attendu (fin, rappel encore dans sa fenêtre) plutôt que de le perdre. Voulu : aucune marque n'est posée pendant le blocage.
 create function public.reserver_envoi(p_campagne uuid, p_type text default 'fin')
 returns jsonb
 language plpgsql security definer set search_path = ''
@@ -2160,7 +2164,7 @@ $$;
 -- Journaux d'une campagne terminée depuis plus d'un an : telechargement et engagement. « Terminée » : publiee et archivee comptent
 -- depuis publiee_le ; expiree depuis date_resultats (aucune colonne ne date l'expiration : elle suit l'échéance, sauf la suppression du
 -- compte d'un Boss, plus tôt, qui ne fait que retarder la purge). Les autres statuts ne sont pas terminés. Rend le nombre de lignes
--- effacées. 5 000 de chaque au plus par passage. La purge des signalements arrive avec leur table (story 7.1).
+-- effacées. 5 000 de chaque au plus par passage. Les signalements traités depuis plus d'un an (traite_le, story 7.1) partent aussi.
 -- shortcut: une campagne expirée est datée de date_resultats ; à revoir si une colonne expiree_le apparaît.
 create function public.purger_journaux()
 returns integer
@@ -2174,8 +2178,11 @@ as $$
       select x.id from public.telechargement x join fin on fin.id = x.campagne_id limit 5000) returning 1),
   e as (
     delete from public.engagement where id in (
-      select x.id from public.engagement x join fin on fin.id = x.campagne_id limit 5000) returning 1)
-  select ((select count(*) from t) + (select count(*) from e))::integer
+      select x.id from public.engagement x join fin on fin.id = x.campagne_id limit 5000) returning 1),
+  s as (
+    delete from public.signalement where id in (
+      select id from public.signalement where etat = 'traite' and traite_le < now() - interval '1 year' limit 5000) returning 1)
+  select ((select count(*) from t) + (select count(*) from e) + (select count(*) from s))::integer
 $$;
 
 -- Envois abandonnés (AD-11) : refuse toute réception encore en_attente après 3 tentatives ou 24 h (motif CONTROLE_IMPOSSIBLE, comme
@@ -2210,5 +2217,310 @@ begin
       and not exists (select 1 from public.reception r where r.statut = 'en_attente'
         and o.name in (r.chemin_stockage, regexp_replace(r.chemin_stockage, '\.zip$', '.filtre.zip')))
     order by o.created_at limit 500)));
+end
+$$;
+
+-- Modération (epic 7, AD-3) ----------------------------------------------------------------------------------------------------
+-- Réservées à ybdn : est_admin() est revérifiée ici, jamais seulement dans la route. Messages fixes, renvoyés tels quels en 409.
+
+-- Liste des comptes pour /admin (story 7.2) : filtrés par état et par un morceau de pseudo ou d'e-mail (sans joker, sans casse), la
+-- liste d'attente d'abord et dans l'ordre d'arrivée. L'e-mail et la dernière connexion sont dans auth.users.
+-- shortcut: 200 lignes au plus, sans pagination (la recherche et le filtre suffisent pour la liste d'attente), à revoir au-delà de quelques milliers de comptes.
+create function public.lister_comptes(p_etat text default null, p_recherche text default null)
+returns table (id uuid, pseudo text, email text, etat text, cree_le timestamptz, derniere_connexion timestamptz)
+language plpgsql stable security definer set search_path = ''
+as $$
+begin
+  if not public.est_admin() then
+    raise exception 'Réservé à l''administration.';
+  end if;
+  if p_etat is not null and p_etat not in ('en_attente', 'actif', 'suspendu') then
+    raise exception 'État inconnu.';
+  end if;
+  return query
+    select c.id, c.pseudo, u.email::text, c.etat, c.cree_le, u.last_sign_in_at
+    from public.compte c join auth.users u on u.id = c.id
+    where (p_etat is null or c.etat = p_etat)
+      and (coalesce(p_recherche, '') = '' or position(lower(p_recherche) in lower(c.pseudo)) > 0 or position(lower(p_recherche) in lower(u.email)) > 0)
+    order by (c.etat = 'en_attente') desc, c.cree_le, c.id
+    limit 200;
+end
+$$;
+
+-- Fait entrer des comptes en liste d'attente (story 7.2, FR38, FR39) : 50 au plus par appel, ceux qui ne sont plus en_attente sont
+-- ignorés (un second clic ne fait rien). Chacun passe actif (son pseudo se fige : changer_pseudo ne vaut que pour en_attente), une
+-- ligne moderation porte le motif, et entree_prevenue_le est posée ici, avant l'envoi : le site écrit seul à ceux qu'elle rend
+-- (id, adresse), un e-mail perdu plutôt qu'un doublon. Rend aussi leurs adresses à l'admin, qui les lit déjà dans lister_comptes.
+create function public.faire_entrer(p_comptes uuid[], p_motif text)
+returns table (compte uuid, email text)
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_motif text := btrim(coalesce(p_motif, ''));
+begin
+  if not public.est_admin() then
+    raise exception 'Réservé à l''administration.';
+  end if;
+  if coalesce(cardinality(p_comptes), 0) not between 1 and 50 then
+    raise exception 'Choisis de 1 à 50 comptes.';
+  end if;
+  if char_length(v_motif) not between 1 and 500 then
+    raise exception 'Le motif fait 1 à 500 caractères.';
+  end if;
+  -- Verrou dans l'ordre des id : deux admins qui se croisent ne s'interbloquent pas.
+  perform 1 from public.compte c where c.id = any(p_comptes) and c.etat = 'en_attente' order by c.id for update;
+  return query
+    with e as (
+      update public.compte c set etat = 'actif', etat_le = now(), entree_prevenue_le = now()
+      where c.id = any(p_comptes) and c.etat = 'en_attente' returning c.id),
+    m as (
+      insert into public.moderation (action, compte_id, motif) select 'entree', e.id, v_motif from e returning 1)
+    select e.id, u.email::text from e join auth.users u on u.id = e.id;
+end
+$$;
+
+-- Suspend un compte actif (story 7.3, FR4, FR31) : il passe suspendu (compte_actif() le refuse alors partout : créer, s'inscrire,
+-- déposer…), une ligne moderation porte le motif, et ses campagnes non publiées expirent par expirer_campagne. Ses résultats déjà
+-- publiés restent lisibles. Rend l'adresse du compte, que le site écrit ensuite (motif et recours). Les chemins que rend
+-- expirer_campagne ne sont pas effacés ici : objets_abandonnes (story 6.6) rend à son prochain passage les objets d'une campagne
+-- expirée, et le cron envoie les e-mails de la story 6.1 (expirations_a_prevenir). Verrou du compte puis de chaque campagne, dans l'ordre des id.
+-- shortcut: ses participations à des campagnes d'autres Boss restent (il ne peut plus déposer, son dépôt déjà fait est jugé) ; à revoir si ybdn veut le retirer.
+create function public.suspendre_compte(p_compte uuid, p_motif text)
+returns text
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_motif text := btrim(coalesce(p_motif, ''));
+  v_etat text;
+  v_id uuid;
+begin
+  if not public.est_admin() then
+    raise exception 'Réservé à l''administration.';
+  end if;
+  if char_length(v_motif) not between 1 and 500 then
+    raise exception 'Le motif fait 1 à 500 caractères.';
+  end if;
+  if p_compte = auth.uid() then
+    raise exception 'Tu ne peux pas suspendre ton propre compte.';
+  end if;
+  select etat into v_etat from public.compte where id = p_compte for update;
+  if not found then
+    raise exception 'Compte introuvable.';
+  end if;
+  if v_etat <> 'actif' then
+    raise exception 'Seul un compte actif se suspend.';
+  end if;
+  update public.compte set etat = 'suspendu', etat_le = now() where id = p_compte;
+  insert into public.moderation (action, compte_id, motif) values ('suspension', p_compte, v_motif);
+  for v_id in select id from public.campagne where boss_id = p_compte and statut in ('brouillon', 'ouverte', 'deliberation', 'prete') order by id loop
+    perform public.expirer_campagne(v_id);
+  end loop;
+  return (select email::text from auth.users where id = p_compte);
+end
+$$;
+
+-- Rétablit un compte suspendu (story 7.3) : il redevient actif, une ligne moderation porte le motif, et la fonction rend son adresse
+-- pour l'e-mail de rétablissement. Une campagne expirée à la suspension le reste (expirer_campagne est sans retour).
+create function public.retablir_compte(p_compte uuid, p_motif text)
+returns text
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_motif text := btrim(coalesce(p_motif, ''));
+  v_etat text;
+begin
+  if not public.est_admin() then
+    raise exception 'Réservé à l''administration.';
+  end if;
+  if char_length(v_motif) not between 1 and 500 then
+    raise exception 'Le motif fait 1 à 500 caractères.';
+  end if;
+  select etat into v_etat from public.compte where id = p_compte for update;
+  if not found then
+    raise exception 'Compte introuvable.';
+  end if;
+  if v_etat <> 'suspendu' then
+    raise exception 'Seul un compte suspendu se rétablit.';
+  end if;
+  update public.compte set etat = 'actif', etat_le = now() where id = p_compte;
+  insert into public.moderation (action, compte_id, motif) values ('retablissement', p_compte, v_motif);
+  return (select email::text from auth.users where id = p_compte);
+end
+$$;
+
+-- Campagnes pour /admin/campagnes (story 7.4) : titre, slug, statut, Boss et blocage, rien du code, des audits ni des rapports (AD-3).
+-- Filtrées par un morceau de titre, de slug ou de pseudo du Boss (sans joker, sans casse) ; les bloquées d'abord, puis les plus récentes.
+-- shortcut: 200 lignes au plus, sans pagination (la recherche suffit à retrouver une campagne signalée), à revoir au-delà de quelques milliers de campagnes.
+create function public.lister_campagnes(p_recherche text default null)
+returns table (id uuid, slug text, titre text, statut text, boss_pseudo text, bloquee_le timestamptz, motif_blocage text)
+language plpgsql stable security definer set search_path = ''
+as $$
+begin
+  if not public.est_admin() then
+    raise exception 'Réservé à l''administration.';
+  end if;
+  return query
+    select c.id, c.slug, c.titre, c.statut, coalesce(b.pseudo, 'compte supprimé'), c.bloquee_le, c.motif_blocage
+    from public.campagne c left join public.compte b on b.id = c.boss_id
+    where coalesce(p_recherche, '') = '' or position(lower(p_recherche) in lower(c.titre)) > 0
+      or position(lower(p_recherche) in c.slug) > 0 or position(lower(p_recherche) in lower(coalesce(b.pseudo, ''))) > 0
+    order by (c.bloquee_le is not null) desc, c.cree_le desc, c.id
+    limit 200;
+end
+$$;
+
+-- Bloque une campagne (story 7.4, FR37, AD-10) : bloquee_le et motif_blocage sont posés, une ligne moderation porte le motif, et la
+-- fonction rend l'adresse du Boss (null si son compte est supprimé : pas d'e-mail), que le site écrit ensuite (motif, recours). Le
+-- blocage gèle sans rien détruire : campagne_vivante et la vue publique la refusent, l'échéance court (expirer_campagne s'applique
+-- quand même). Refusée pour une campagne expirée (code effacé, déjà invisible : rien à geler) ; publiée et archivée se bloquent
+-- (le classement public se retire). Une campagne bloquée en délibération : prive n'envoie plus de lot et clôture sans la rendre prête.
+create function public.bloquer_campagne(p_campagne uuid, p_motif text)
+returns table (email text, titre text)
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_motif text := btrim(coalesce(p_motif, ''));
+  v_c public.campagne%rowtype;
+begin
+  if not public.est_admin() then
+    raise exception 'Réservé à l''administration.';
+  end if;
+  if char_length(v_motif) not between 1 and 500 then
+    raise exception 'Le motif fait 1 à 500 caractères.';
+  end if;
+  select * into v_c from public.campagne where id = p_campagne for update;
+  if not found then
+    raise exception 'Campagne introuvable.';
+  end if;
+  if v_c.statut = 'expiree' then
+    raise exception 'Une campagne expirée ne se bloque pas.';
+  end if;
+  if v_c.bloquee_le is not null then
+    raise exception 'Cette campagne est déjà bloquée.';
+  end if;
+  update public.campagne set bloquee_le = now(), motif_blocage = v_motif where id = p_campagne;
+  insert into public.moderation (action, campagne_id, motif) values ('blocage', p_campagne, v_motif);
+  return query select (select u.email::text from auth.users u where u.id = v_c.boss_id), v_c.titre;
+end
+$$;
+
+-- Débloque une campagne (story 7.4) : bloquee_le et motif_blocage reviennent à null, sans autre effet (statut, dépôts, audits, clé
+-- intacts) ; une ligne moderation porte le motif et la fonction rend l'adresse du Boss. Le Boss relance ou termine alors la
+-- délibération. Une campagne bloquée puis expirée par le cron se débloque aussi (elle reste expirée).
+create function public.debloquer_campagne(p_campagne uuid, p_motif text)
+returns table (email text, titre text)
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_motif text := btrim(coalesce(p_motif, ''));
+  v_c public.campagne%rowtype;
+begin
+  if not public.est_admin() then
+    raise exception 'Réservé à l''administration.';
+  end if;
+  if char_length(v_motif) not between 1 and 500 then
+    raise exception 'Le motif fait 1 à 500 caractères.';
+  end if;
+  select * into v_c from public.campagne where id = p_campagne for update;
+  if not found then
+    raise exception 'Campagne introuvable.';
+  end if;
+  if v_c.bloquee_le is null then
+    raise exception 'Cette campagne n''est pas bloquée.';
+  end if;
+  update public.campagne set bloquee_le = null, motif_blocage = null where id = p_campagne;
+  insert into public.moderation (action, campagne_id, motif) values ('deblocage', p_campagne, v_motif);
+  return query select (select u.email::text from auth.users u where u.id = v_c.boss_id), v_c.titre;
+end
+$$;
+
+-- Motif d'une campagne bloquée, pour sa page (story 7.4) : rendu au Boss et aux inscrits seulement, la fonction revérifie (la vue
+-- publique ne montre plus la campagne, et le motif n'est dans aucune vue). Aucune ligne pour tout autre appelant : le 404 reste.
+create function public.lire_blocage(p_slug text)
+returns table (titre text, motif_blocage text)
+language sql stable security definer set search_path = ''
+as $$
+  select c.titre, c.motif_blocage from public.campagne c
+  where c.slug = p_slug and c.bloquee_le is not null and c.statut <> 'expiree'
+    and (c.boss_id = auth.uid() or exists (select 1 from public.participation p where p.campagne_id = c.id and p.compte_id = auth.uid() and p.etat = 'inscrit'))
+$$;
+
+-- Signalements (story 7.1, FR36) -------------------------------------------------------------------------------------------------
+
+-- Signale une campagne (compte actif, 5 signalements par 24 h et par compte). Elle doit être visible de l'appelant, comme dans
+-- campagne_phase : ni brouillon, ni expirée, ni bloquée, et sur invitation seulement pour un inscrit ; sinon le même message fixe
+-- d'introuvable (ne révèle rien). Le lien est celui de la page, posé ici. Plusieurs signalements d'une même campagne sont permis :
+-- la limite de débit les borne.
+create function public.signaler(p_campagne uuid, p_motif text)
+returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_motif text := btrim(coalesce(p_motif, ''));
+  v_c public.campagne%rowtype;
+begin
+  select * into v_c from public.campagne where id = p_campagne for update;
+  if not found or v_c.statut in ('brouillon', 'expiree') or v_c.bloquee_le is not null
+    or (v_c.visibilite = 'invitation'
+      and not exists (select 1 from public.participation where campagne_id = p_campagne and compte_id = auth.uid() and etat = 'inscrit')) then
+    raise exception 'Campagne introuvable.' using errcode = 'CT404';
+  end if;
+  if not public.compte_actif() then
+    raise exception 'Ton compte n''est pas actif.';
+  end if;
+  if char_length(v_motif) not between 1 and 500 then
+    raise exception 'Le motif fait 1 à 500 caractères.';
+  end if;
+  if public.consommer_debit(encode(sha256(convert_to(auth.uid()::text || ':compte', 'UTF8')), 'hex'), 'signalement', 5, 86400) > 0 then
+    raise exception 'Trop de signalements depuis ton compte. Réessaie plus tard.' using errcode = 'CT429';
+  end if;
+  insert into public.signalement (auteur_id, campagne_id, lien, motif) values (auth.uid(), p_campagne, '/campagnes/' || v_c.slug, v_motif);
+end
+$$;
+
+-- Signalements pour /admin/signalements : motif, lien, titre, thème et brief de la campagne (ybdn lit ce qui est signalé même sur une
+-- campagne sur invitation, dont le lien répond 404), état et décision, rien du code, des audits ni des rapports (AD-3), ni l'auteur. Les ouverts d'abord, puis les plus récents.
+-- shortcut: 200 lignes au plus, sans pagination, à revoir si les signalements traités s'accumulent au point de cacher d'anciens ouverts.
+create function public.lister_signalements()
+returns table (id uuid, titre text, theme text, brief text, lien text, motif text, etat text, decision text, cree_le timestamptz, traite_le timestamptz)
+language plpgsql stable security definer set search_path = ''
+as $$
+begin
+  if not public.est_admin() then
+    raise exception 'Réservé à l''administration.';
+  end if;
+  return query
+    select s.id, c.titre, c.theme, c.brief, s.lien, s.motif, s.etat, s.decision, s.cree_le, s.traite_le
+    from public.signalement s join public.campagne c on c.id = s.campagne_id
+    order by (s.etat = 'ouvert') desc, s.cree_le desc, s.id
+    limit 200;
+end
+$$;
+
+-- Traite un signalement ouvert : la décision (1 à 500 caractères) est écrite, il passe traite, et la fonction rend l'adresse de
+-- l'auteur pour l'e-mail « suite d'un signalement ». Un second traitement est refusé (un acte de ybdn = un e-mail).
+create function public.traiter_signalement(p_signalement uuid, p_decision text)
+returns table (email text, titre text)
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_decision text := btrim(coalesce(p_decision, ''));
+  v_s public.signalement%rowtype;
+begin
+  if not public.est_admin() then
+    raise exception 'Réservé à l''administration.';
+  end if;
+  if char_length(v_decision) not between 1 and 500 then
+    raise exception 'La décision fait 1 à 500 caractères.';
+  end if;
+  select * into v_s from public.signalement where id = p_signalement for update;
+  if not found then
+    raise exception 'Signalement introuvable.';
+  end if;
+  if v_s.etat <> 'ouvert' then
+    raise exception 'Ce signalement est déjà traité.';
+  end if;
+  update public.signalement set etat = 'traite', decision = v_decision, traite_le = now() where id = p_signalement;
+  return query select (select u.email::text from auth.users u where u.id = v_s.auteur_id), (select c.titre from public.campagne c where c.id = v_s.campagne_id);
 end
 $$;

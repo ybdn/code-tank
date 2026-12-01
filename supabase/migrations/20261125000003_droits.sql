@@ -257,3 +257,25 @@ revoke all on function public.supprimer_compte(uuid), public.reserver_inactivite
   public.inactifs_a_supprimer(), public.reinitialiser_inactivite() from public, anon, authenticated;
 grant execute on function public.supprimer_compte(uuid), public.reserver_inactivite(uuid), public.inactifs_a_prevenir(),
   public.inactifs_a_supprimer(), public.reinitialiser_inactivite() to service_role;
+
+-- Modération (epic 7) : moderation sans politique ni droit client ni droit du rôle de service (écrite par les RPC admin seules, lue
+-- par personne depuis le site). lister_comptes, faire_entrer, suspendre_compte, retablir_compte, lister_campagnes, bloquer_campagne et debloquer_campagne : authenticated seul, la garde est_admin() vit dans la fonction.
+-- lire_blocage (story 7.4) : authenticated seul aussi, elle ne rend le motif qu'au Boss et aux inscrits.
+alter table public.moderation enable row level security;
+revoke all on public.moderation from service_role;
+revoke all on function public.lister_comptes(text, text), public.faire_entrer(uuid[], text), public.suspendre_compte(uuid, text),
+  public.retablir_compte(uuid, text), public.lister_campagnes(text), public.bloquer_campagne(uuid, text), public.debloquer_campagne(uuid, text),
+  public.lire_blocage(text) from public, anon, service_role;
+grant execute on function public.lister_comptes(text, text), public.faire_entrer(uuid[], text), public.suspendre_compte(uuid, text),
+  public.retablir_compte(uuid, text), public.lister_campagnes(text), public.bloquer_campagne(uuid, text), public.debloquer_campagne(uuid, text),
+  public.lire_blocage(text) to authenticated;
+
+-- Signalements (story 7.1) : chaque compte lit les siens et rien d'autre ; aucune écriture directe, pas même du rôle de service :
+-- signaler (compte actif, limite de débit par compte), lister_signalements et traiter_signalement (est_admin() dans la fonction),
+-- authenticated seul.
+alter table public.signalement enable row level security;
+revoke all on public.signalement from service_role;
+grant select on public.signalement to authenticated;
+create policy signalement_lecture on public.signalement for select to authenticated using (auteur_id = (select auth.uid()));
+revoke all on function public.signaler(uuid, text), public.lister_signalements(), public.traiter_signalement(uuid, text) from public, anon, service_role;
+grant execute on function public.signaler(uuid, text), public.lister_signalements(), public.traiter_signalement(uuid, text) to authenticated;

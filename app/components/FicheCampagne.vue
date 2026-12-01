@@ -1,10 +1,11 @@
 <script setup lang="ts">
 // Fiche d'une campagne (story 2.2), pour sa page publique et pour sa page d'invitation (story 2.4, avec `jeton`, envoyé à
-// l'inscription). L'API répond 404 pour un brouillon, une campagne bloquée ou expirée, une campagne sur invitation hors de
-// son Boss et de ses inscrits, et un lien inconnu ou régénéré : la page aussi. Le lien d'invitation exige une session (401).
+// l'inscription). L'API répond 404 pour un brouillon, une campagne expirée, une campagne sur invitation hors de son Boss et de ses
+// inscrits, une campagne bloquée hors de son Boss et de ses inscrits (eux lisent le motif), et un lien inconnu ou régénéré : la page
+// aussi. Le lien d'invitation exige une session (401).
 const props = defineProps<{ url: string; jeton?: string }>()
 const url = props.url
-type Page = CampagnePublique & { criteres: Critere[]; connecte: boolean; compte_actif: boolean; est_boss: boolean; inscrit: boolean; reception: ReceptionLue | null; depot: DepotLu | null }
+type Page = CampagnePublique & { bloquee?: { titre: string; motif_blocage: string }; criteres: Critere[]; connecte: boolean; compte_actif: boolean; est_boss: boolean; inscrit: boolean; reception: ReceptionLue | null; depot: DepotLu | null }
 const { data, error } = await useFetch<Page>(url)
 if (error.value?.statusCode === 404) throw createError({ statusCode: 404, statusMessage: 'Page introuvable', fatal: true })
 useHead({ title: () => data.value?.titre ?? 'Campagne' })
@@ -32,7 +33,7 @@ const pourquoiPas = computed(() => {
   return ''
 })
 // Désinscription : tant que la délibération n'a pas commencé, compte actif, campagne non échue, sans dépôt ni réception en
-// attente (story 3.3) ; sinon, pourquoi (une campagne bloquée n'est plus dans la vue : la page répond 404).
+// attente (story 3.3) ; sinon, pourquoi (une campagne bloquée n'est plus dans la vue : la fiche montre son motif à la place).
 const pasDeRetrait = computed(() => {
   const c = data.value
   if (!c?.inscrit) return ''
@@ -91,6 +92,32 @@ onBeforeUnmount(() => {
   clearTimeout(minuterie)
 })
 
+// Signalement (story 7.1) : un compte connecté et actif écrit un motif ; la base revérifie que la campagne lui est visible et la limite par compte.
+// Un visiteur lit l'adresse du support à la place.
+const signalement = ref(false)
+const motifSignalement = ref('')
+const annonceSignalement = ref('')
+const alerteSignalement = ref('')
+const titreSignalement = useTemplateRef<HTMLElement>('titreSignalement')
+async function signaler() {
+  if (occupe.value) return
+  occupe.value = true
+  annonceSignalement.value = ''
+  alerteSignalement.value = ''
+  try {
+    await $fetch(`/api/campagnes/${encodeURIComponent(data.value!.slug)}/signalement`, { method: 'POST', body: { motif: motifSignalement.value } })
+    signalement.value = false
+    motifSignalement.value = ''
+    annonceSignalement.value = 'Merci, ton signalement est envoyé. Tu recevras la suite par e-mail.'
+  } catch (e) {
+    alerteSignalement.value = (e as { data?: { message?: string } }).data?.message ?? 'Une erreur est survenue.'
+  } finally {
+    occupe.value = false
+  }
+  await nextTick()
+  titreSignalement.value?.focus()
+}
+
 async function agir(methode: 'POST' | 'DELETE', fait: string) {
   // aria-disabled plutôt que disabled : le bouton garde le focus pendant l'envoi.
   if (occupe.value) return
@@ -130,6 +157,13 @@ async function agir(methode: 'POST' | 'DELETE', fait: string) {
         <p class="btns"><NuxtLink class="btn btn--primary" to="/compte">Me connecter</NuxtLink></p>
       </template>
       <p v-else-if="error && !data" role="alert" class="avis avis--erreur">La campagne ne peut pas être lue pour le moment.</p>
+      <template v-else-if="data?.bloquee">
+        <h1>{{ data.bloquee.titre }}</h1>
+        <p class="etat etat--console">Bloquée</p>
+        <p>Cette campagne est bloquée par l'administration : plus aucune action n'y est possible et elle n'apparaît plus publiquement. Rien n'est supprimé.</p>
+        <p>Motif&nbsp;: {{ data.bloquee.motif_blocage }}</p>
+        <p>Tu veux contester cette décision&nbsp;? Écris à <a href="mailto:support@ybdn.io">support@ybdn.io</a>.</p>
+      </template>
       <template v-else-if="data">
         <h1>{{ data.titre }}</h1>
         <p class="etat etat--console">{{ LIBELLE_PHASE[data.phase] }}<template v-if="data.visibilite === 'invitation'"> · sur invitation</template></p>
@@ -197,6 +231,24 @@ async function agir(methode: 'POST' | 'DELETE', fait: string) {
         </ul>
         <p v-if="data.role_boss === 'juge'">Le Boss vote&nbsp;: 33&nbsp;% du score final. Les quatre agents comptent pour les deux tiers restants.</p>
         <p v-else>Le Boss joue&nbsp;: les quatre agents notent seuls.</p>
+
+        <h2 ref="titreSignalement" tabindex="-1">Signaler</h2>
+        <p role="status" aria-live="polite">{{ annonceSignalement }}</p>
+        <p v-if="alerteSignalement" role="alert" class="avis avis--erreur">{{ alerteSignalement }}</p>
+        <p v-if="!data.connecte">Un problème avec cette campagne&nbsp;? Écris à <a href="mailto:support@ybdn.io">support@ybdn.io</a>.</p>
+        <p v-else-if="!data.compte_actif">Ton compte n'est pas actif : tu ne peux pas signaler.</p>
+        <p v-else-if="data.visibilite === 'invitation' && !data.inscrit">Seuls les inscrits signalent une campagne sur invitation.</p>
+        <form v-else-if="signalement" @submit.prevent="signaler">
+          <div class="champ">
+            <label for="motif-signalement">Motif</label>
+            <textarea id="motif-signalement" v-model="motifSignalement" rows="3" maxlength="500" required />
+          </div>
+          <p class="btns">
+            <button class="btn btn--primary" type="submit" :aria-disabled="occupe">Envoyer le signalement</button>
+            <button class="btn" type="button" @click="signalement = false">Annuler</button>
+          </p>
+        </form>
+        <p v-else class="btns"><button class="btn" type="button" @click="signalement = true">Signaler cette campagne</button></p>
       </template>
     </div>
   </section>

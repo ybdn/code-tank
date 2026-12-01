@@ -70,3 +70,19 @@ export async function prevenirInactivite(event: H3Event, compteId: string): Prom
   const { sujet, texte } = courrielInactivite(config.siteUrl)
   return envoyer(config, 'inactivité', data, sujet, texte)
 }
+
+// « Tu es dans Code Tank » (story 7.2) aux comptes que faire_entrer vient de faire entrer : la marque entree_prevenue_le est déjà posée
+// par la fonction, qui rend les adresses ; le nombre d'e-mails partis. Un envoi en échec n'est pas rejoué (même limite que ci-dessus).
+export async function prevenirEntrees(event: H3Event, adresses: string[], motif: string): Promise<number> {
+  const config = useRuntimeConfig(event)
+  const { sujet, texte } = courrielEntree(motif)
+  let prevenus = 0
+  for (const a of adresses) if (await envoyer(config, 'entrée', a, sujet, texte)) prevenus++
+  return prevenus
+}
+
+// E-mail de suspension ou de rétablissement (story 7.3) au compte que la fonction vient de passer d'état : un seul envoi direct, sans marque
+// (une action de ybdn = un e-mail ; un envoi en échec n'est pas rejoué, même limite que ci-dessus). Vrai si l'e-mail est parti.
+export async function prevenirModeration(event: H3Event, adresse: string | null, courriel: { sujet: string; texte: string }): Promise<boolean> {
+  return adresse ? envoyer(useRuntimeConfig(event), 'modération', adresse, courriel.sujet, courriel.texte) : false
+}

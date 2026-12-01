@@ -33,6 +33,40 @@ pnpm build
 - `GET /api/admin/reglage` : mode d'accès courant (`{ mode }`). `POST /api/admin/reglage` : le règle par la RPC
   `regler_mode_acces`, avec le JWT de l'admin. Corps non JSON : **415** ; mode inconnu : **409**. Page : `/admin`
   (« Mode d'accès »), sans lien dans l'en-tête. Le rôle `admin` se pose à la main en SQL (voir `A-FAIRE.md`).
+- `GET /api/admin/utilisateurs?etat=&q=` : les comptes (pseudo, e-mail, état, création, dernière connexion), 200 au plus, la liste
+  d'attente d'abord, par la RPC `lister_comptes`. `POST /api/admin/entrees` `{ comptes: uuid[], motif }` : fait entrer 1 à 50 comptes
+  `en_attente` par la RPC `faire_entrer` (`actif`, pseudo figé, une ligne `moderation` `entree` par compte), puis envoie à chacun
+  « Tu es dans Code Tank » avec le motif (marque `compte.entree_prevenue_le` posée par la fonction avant l'envoi : un e-mail perdu
+  plutôt qu'un doublon, jamais rejoué) ; rend `{ entres, prevenus }`. Configuration d'e-mail manquante : **500** avant toute entrée.
+  Corps non JSON : **415** ; comptes mal formés : **400** ; règle refusée : **409**. Page : `/admin/utilisateurs` (filtre par état,
+  recherche, sélection par lot, motif), liée depuis « Mode d'accès » (`/admin`).
+- `POST /api/admin/comptes` `{ compte: uuid, motif, action: 'suspendre' | 'retablir' }` : suspend un compte `actif` (RPC
+  `suspendre_compte`) ou rétablit un compte `suspendu` (`retablir_compte`), une ligne `moderation` par acte, puis envoie au compte
+  l'e-mail avec le motif (suspension : recours `support@ybdn.io`) ; rend `{ prevenu }`. Un envoi direct, sans marque : un e-mail perdu
+  plutôt qu'un doublon, jamais rejoué. Configuration d'e-mail manquante : **500** avant tout changement. Corps non JSON : **415** ;
+  compte ou action mal formés : **400** ; règle refusée (propre compte, mauvais état, motif) : **409**. Un compte suspendu ne crée,
+  ne s'inscrit ni ne dépose plus (`compte_actif()`), ses résultats publiés restent lisibles ; ses campagnes non publiées expirent
+  (`expirer_campagne`) et le cron quotidien envoie les e-mails d'expiration (story 6.1) et efface les objets restés dans le bucket
+  (`objets_abandonnes`) ; le rétablissement ne rouvre aucune campagne expirée. Boutons « Suspendre » et « Rétablir » sur
+  `/admin/utilisateurs`.
+- `GET /api/admin/campagnes?q=` : les campagnes (titre, adresse, statut, pseudo du Boss, blocage et motif), 200 au plus, les bloquées
+  d'abord (RPC `lister_campagnes`) ; ni code, ni audit, ni rapport (AD-3). `POST /api/admin/campagnes` `{ campagne: uuid, titre, motif,
+  action: 'bloquer' | 'debloquer' }` : bloque (RPC `bloquer_campagne`) ou débloque (`debloquer_campagne`), une ligne `moderation` par acte,
+  puis envoie au Boss l'e-mail avec le motif (blocage : recours `support@ybdn.io`) ; rend `{ prevenu }` (même envoi direct, sans marque,
+  que pour les comptes ; pas d'e-mail si le Boss a été supprimé). Mêmes codes que `/api/admin/comptes`. Page : `/admin/campagnes`
+  (recherche, bouton et motif par ligne). Une campagne bloquée disparaît de l'accueil et de sa page publique, toute RPC du Boss et du
+  candidat la refuse (`campagne_vivante`), l'échéance court (le cron l'expire) ; le Boss, dans son espace, et ses inscrits, sur
+  `/campagnes/<adresse>` (RPC `lire_blocage`), lisent le motif au lieu du 404, les autres gardent le 404. Le déblocage ne change rien
+  d'autre : le Boss relance ou termine la délibération. Une campagne expirée ne se bloque pas ; publiée et archivée, si.
+- `POST /api/campagnes/<adresse>/signalement` `{ motif }` (story 7.1) : signale une campagne (RPC `signaler`, sous le JWT de l'appelant) ;
+  compte `actif` seulement, campagne visible de lui (publique, ou sur invitation et inscrit ; ni brouillon, ni expirée, ni bloquée :
+  **404** au message fixe), motif de 1 à 500 caractères (**409**), 5 signalements par 24 h et par compte (`consommer_debit`, **429**) ;
+  le lien (`/campagnes/<adresse>`) est posé par la base. La fiche de campagne propose « Signaler cette campagne » au compte connecté,
+  l'adresse `support@ybdn.io` au visiteur. `GET /api/admin/signalements` : les signalements (campagne, lien, motif, état, décision, date),
+  200 au plus, les ouverts d'abord (RPC `lister_signalements`) ; avec le thème et le brief de la campagne ; ni code, ni audit, ni rapport, ni auteur (AD-3). `POST /api/admin/signalements`
+  `{ signalement: uuid, titre, decision }` : traite un signalement `ouvert` (RPC `traiter_signalement`, `traite`, une seule fois) puis
+  envoie à l'auteur l'e-mail « suite d'un signalement » avec la décision ; rend `{ prevenu }` (même envoi direct, sans marque, que pour la
+  modération). Mêmes codes que `/api/admin/campagnes`. Page : `/admin/signalements`, liée depuis les autres pages `/admin`.
 - `GET /api/boss` : état du compte connecté (`etat`) et ses campagnes, lus sous son JWT (RLS). `POST /api/boss` : crée une campagne en
   brouillon par la RPC `creer_campagne` (compte actif, une seule campagne active ; un brouillon échu passe d'abord en
   `expiree`), renvoie `{ slug }`.
@@ -188,7 +222,7 @@ pnpm build
   crée une autre.
 - Purges (story 6.6) : `purger_debit()` efface les lignes `debit` de plus de 24 h (10 000 au plus par passage) ; `purger_journaux()`
   efface `telechargement` et `engagement` d'une campagne terminée depuis plus d'un an (`publiee` et `archivee` : depuis `publiee_le` ;
-  `expiree` : depuis `date_resultats`, aucune colonne ne date l'expiration ; 5 000 lignes de chaque au plus) ; `objets_abandonnes()`
+  `expiree` : depuis `date_resultats`, aucune colonne ne date l'expiration) et les `signalement` `traite` depuis plus d'un an (`traite_le`) ; 5 000 lignes de chaque au plus ; le cron les compte dans `journaux_purges`) ; `objets_abandonnes()`
   refuse (motif `CONTROLE_IMPOSSIBLE`) toute `reception` encore `en_attente` après 3 tentatives ou 24 h, puis rend (500 au plus) les
   objets du bucket `depots` de plus de 24 h que ni un `depot` (zip, archive filtrée) ni une réception en attente ne cite, que le cron
   efface par l'API Storage ; un objet resté est rendu au passage suivant. Rôle de service seul.
@@ -273,6 +307,14 @@ Trois migrations datées du même jour (AD-13) :
   gardes `est_admin()` et `compte_actif()` ; `creer_compte` (identité GitHub lue dans `auth.identities`, charte, majorité,
   pseudo ; compte `actif` en mode `ouvert`, `en_attente` en mode `liste_attente`, refus en mode `ferme`) ;
   `regler_mode_acces` (garde `est_admin()`, trois modes) ; `changer_pseudo` (compte de l'appelant, `en_attente` seulement) ;
+  modération (epic 7) : `lister_comptes(etat, recherche)` et `faire_entrer(comptes[], motif)` (garde `est_admin()`, verrou des
+  comptes dans l'ordre des id, écrit `moderation` et `entree_prevenue_le`) ; `suspendre_compte(compte, motif)` et
+  `retablir_compte(compte, motif)` (garde `est_admin()`, verrou du compte, écrit `moderation`, rendent l'adresse ; la suspension
+  expire les campagnes non publiées du Boss) ; la table `moderation` (`action` parmi `entree`,
+  `suspension`, `retablissement`, `blocage`, `deblocage` ; `compte_id` ou `campagne_id` ; `motif` 1 à 500 ; `cree_le`) sert aussi
+  à la story 7.4 ; `lister_campagnes(recherche)`, `bloquer_campagne(campagne, motif)` et `debloquer_campagne(campagne, motif)`
+  (garde `est_admin()`, verrou de la campagne, écrivent `moderation`, rendent l'adresse du Boss ou null) et `lire_blocage(adresse)` (le
+  motif, au Boss et aux inscrits seuls) ; signalements (story 7.1) : la table `signalement` (`etat` `ouvert` ou `traite`, `auteur_id` et `campagne_id` en cascade, `lien`, `motif` 1 à 500, `decision` 1 à 500, `cree_le`, `traite_le`), `signaler(campagne, motif)` (compte actif, campagne visible revérifiée, débit par compte), `lister_signalements()` et `traiter_signalement(signalement, decision)` (garde `est_admin()`, verrou, rend l'adresse de l'auteur) ;
   gardes `est_boss(campagne)` et `campagne_vivante(campagne)` (non bloquée, échéance non passée) ; déclencheur
   `garder_transition` (graphe d'AD-2, quel que soit l'écrivain) ; `creer_campagne` (slug tiré du titre),
   `modifier_campagne`, `supprimer_brouillon` et `ouvrir_campagne` (brouillon dont la clôture des dépôts est à venir), qui
@@ -358,7 +400,8 @@ Trois migrations datées du même jour (AD-13) :
   `ligne` entière ≥ 1.
 - `…_droits.sql` : RLS sur toutes les tables ; fonctions du socle réservées au rôle de service ; `compte` lisible par son
   propriétaire seul, `creer_compte` exécutable par `service_role` seul ; gardes, `regler_mode_acces` et `changer_pseudo`
-  par `authenticated` seul (leurs règles vivent dans les fonctions) ; `reglage` lisible par l'admin seul (RLS sur
+  par `authenticated` seul (leurs règles vivent dans les fonctions) ; `lister_comptes`, `faire_entrer`, `suspendre_compte`, `retablir_compte`, `lister_campagnes`, `bloquer_campagne`, `debloquer_campagne`, `lire_blocage`, `signaler`, `lister_signalements` et `traiter_signalement` de même ; `signalement` lisible par son auteur seul (RLS), sans écriture directe ; `moderation`
+  sans politique ni droit client ni droit du rôle de service ; `reglage` lisible par l'admin seul (RLS sur
   `est_admin()`), sans droit du rôle de service ; `critere` en lecture seule pour tous,
   rôle de service compris,
   remplie des huit critères (100 points) ; `campagne` lisible par son Boss seul, le rôle de service n'en lit que six
