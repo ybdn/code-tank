@@ -597,6 +597,9 @@ isOneToOne: false
 "audits_termines":
 { Args: { "p_campagne": string }; Returns: boolean
                            },
+"bloquer_campagne":
+{ Args: { "p_campagne": string,"p_motif": string }; Returns: string
+                           },
 "campagne_vivante":
 { Args: { "p_campagne": string }; Returns: boolean
                            },
@@ -623,6 +626,9 @@ isOneToOne: false
                            },
 "creer_compte":
 { Args: { "p_charte_acceptee": boolean,"p_compte": string,"p_majeur": boolean,"p_pseudo": string,"p_version_charte": string }; Returns: undefined
+                           },
+"debloquer_campagne":
+{ Args: { "p_campagne": string,"p_motif": string }; Returns: string
                            },
 "depense_audits":
 { Args: { "p_campagne": string }; Returns: number
@@ -688,6 +694,11 @@ isOneToOne: false
 "lancer_deliberation":
 { Args: { "p_campagne": string,"p_cle": string,"p_compte": string,"p_plafond_usd": number,"p_version_engagements": string }; Returns: Json
                            },
+"lire_blocage":
+{ Args: { "p_slug": string }; Returns: {
+              "motif_blocage": string,"titre": string
+            }[]
+                           },
 "lire_cle_boss":
 { Args: { "p_campagne": string }; Returns: string
                            },
@@ -716,6 +727,11 @@ isOneToOne: false
         isOneToOne: false
         isSetofReturn: true
       } },
+"lister_campagnes":
+{ Args: { "p_recherche"?: string }; Returns: {
+              "bloquee_le": string,"boss_pseudo": string,"id": string,"motif_blocage": string,"slug": string,"statut": string,"titre": string
+            }[]
+                           },
 "lister_comptes":
 { Args: { "p_etat"?: string,"p_recherche"?: string }; Returns: {
               "cree_le": string,"derniere_connexion": string,"email": string,"etat": string,"id": string,"pseudo": string

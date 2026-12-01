@@ -119,3 +119,18 @@ export function courrielRetablissement(motif: string) {
     texte: `Ton compte Code Tank est rétabli : tu peux de nouveau créer des campagnes, t'inscrire et déposer ton code. Une campagne expirée à ta suspension le reste.\n\nMotif de ybdn : ${motif}`,
   }
 }
+
+// E-mails de modération d'une campagne (story 7.4) au Boss : le motif de ybdn dans le corps seulement ; le blocage donne le recours.
+export function courrielBlocage(titre: string, motif: string) {
+  return {
+    sujet: 'Ta campagne Code Tank est bloquée',
+    texte: `Ta campagne « ${titre} » est bloquée : elle n'apparaît plus publiquement et plus aucune action n'y est possible. Rien n'est supprimé et la date des résultats continue de courir.\n\nMotif de ybdn : ${motif}\n\nTu veux contester cette décision ? Écris à support@ybdn.io.`,
+  }
+}
+
+export function courrielDeblocage(titre: string, motif: string) {
+  return {
+    sujet: 'Ta campagne Code Tank est débloquée',
+    texte: `Ta campagne « ${titre} » est débloquée : elle reprend là où elle s'était arrêtée, tu peux relancer ou terminer la délibération si elle était en cours. Si la date des résultats est passée entre-temps, elle expirera.\n\nMotif de ybdn : ${motif}`,
+  }
+}

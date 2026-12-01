@@ -425,6 +425,7 @@ async function supprimer() {
       <template v-else-if="data">
         <h1 ref="titre" tabindex="-1">{{ data.titre }}</h1>
         <p class="etat etat--console" :data-etat="data.statut">{{ STATUT_BOSS[data.statut] }}<template v-if="data.bloquee_le"> · bloquée</template></p>
+        <p v-if="data.bloquee_le" class="avis avis--erreur">Motif de ybdn&nbsp;: {{ data.motif_blocage }}. Un recours&nbsp;? Écris à <a href="mailto:support@ybdn.io">support@ybdn.io</a>.</p>
         <p role="status" aria-live="polite">{{ annonce }}</p>
         <div ref="zoneAlerte" tabindex="-1">
           <p v-if="alerte" role="alert" class="avis avis--erreur">{{ alerte }}</p>

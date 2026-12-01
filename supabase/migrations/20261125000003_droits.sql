@@ -259,10 +259,13 @@ grant execute on function public.supprimer_compte(uuid), public.reserver_inactiv
   public.inactifs_a_supprimer(), public.reinitialiser_inactivite() to service_role;
 
 -- Modération (epic 7) : moderation sans politique ni droit client ni droit du rôle de service (écrite par les RPC admin seules, lue
--- par personne depuis le site). lister_comptes, faire_entrer, suspendre_compte et retablir_compte : authenticated seul, la garde est_admin() vit dans la fonction.
+-- par personne depuis le site). lister_comptes, faire_entrer, suspendre_compte, retablir_compte, lister_campagnes, bloquer_campagne et debloquer_campagne : authenticated seul, la garde est_admin() vit dans la fonction.
+-- lire_blocage (story 7.4) : authenticated seul aussi, elle ne rend le motif qu'au Boss et aux inscrits.
 alter table public.moderation enable row level security;
 revoke all on public.moderation from service_role;
 revoke all on function public.lister_comptes(text, text), public.faire_entrer(uuid[], text), public.suspendre_compte(uuid, text),
-  public.retablir_compte(uuid, text) from public, anon, service_role;
+  public.retablir_compte(uuid, text), public.lister_campagnes(text), public.bloquer_campagne(uuid, text), public.debloquer_campagne(uuid, text),
+  public.lire_blocage(text) from public, anon, service_role;
 grant execute on function public.lister_comptes(text, text), public.faire_entrer(uuid[], text), public.suspendre_compte(uuid, text),
-  public.retablir_compte(uuid, text) to authenticated;
+  public.retablir_compte(uuid, text), public.lister_campagnes(text), public.bloquer_campagne(uuid, text), public.debloquer_campagne(uuid, text),
+  public.lire_blocage(text) to authenticated;

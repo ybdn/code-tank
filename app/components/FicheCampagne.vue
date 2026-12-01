@@ -4,7 +4,7 @@
 // son Boss et de ses inscrits, et un lien inconnu ou régénéré : la page aussi. Le lien d'invitation exige une session (401).
 const props = defineProps<{ url: string; jeton?: string }>()
 const url = props.url
-type Page = CampagnePublique & { criteres: Critere[]; connecte: boolean; compte_actif: boolean; est_boss: boolean; inscrit: boolean; reception: ReceptionLue | null; depot: DepotLu | null }
+type Page = CampagnePublique & { bloquee?: { titre: string; motif_blocage: string }; criteres: Critere[]; connecte: boolean; compte_actif: boolean; est_boss: boolean; inscrit: boolean; reception: ReceptionLue | null; depot: DepotLu | null }
 const { data, error } = await useFetch<Page>(url)
 if (error.value?.statusCode === 404) throw createError({ statusCode: 404, statusMessage: 'Page introuvable', fatal: true })
 useHead({ title: () => data.value?.titre ?? 'Campagne' })
@@ -130,6 +130,13 @@ async function agir(methode: 'POST' | 'DELETE', fait: string) {
         <p class="btns"><NuxtLink class="btn btn--primary" to="/compte">Me connecter</NuxtLink></p>
       </template>
       <p v-else-if="error && !data" role="alert" class="avis avis--erreur">La campagne ne peut pas être lue pour le moment.</p>
+      <template v-else-if="data?.bloquee">
+        <h1>{{ data.bloquee.titre }}</h1>
+        <p class="etat etat--console">Bloquée</p>
+        <p>Cette campagne est bloquée par l'administration : plus aucune action n'y est possible et elle n'apparaît plus publiquement. Rien n'est supprimé.</p>
+        <p>Motif&nbsp;: {{ data.bloquee.motif_blocage }}</p>
+        <p>Tu veux contester cette décision&nbsp;? Écris à <a href="mailto:support@ybdn.io">support@ybdn.io</a>.</p>
+      </template>
       <template v-else-if="data">
         <h1>{{ data.titre }}</h1>
         <p class="etat etat--console">{{ LIBELLE_PHASE[data.phase] }}<template v-if="data.visibilite === 'invitation'"> · sur invitation</template></p>

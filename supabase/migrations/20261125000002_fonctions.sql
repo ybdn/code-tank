@@ -1393,7 +1393,8 @@ $$;
 -- 'expiration' (story 6.1) : expiration_prevenue_le ; campagne expiree ; rend { slug, titre, boss, candidats } (adresses, vides si
 --   le compte n'a plus d'adresse : la marque est posée quand même, rien ne reste à réserver) ; candidats = participants inscrits
 --   hors Boss.
--- shortcut: une campagne débloquée après coup redevient réservable (les listes la relistent) ; à trancher avec la story 7.4.
+-- Une campagne bloquée n'est jamais réservée : débloquée (story 7.4), elle redevient réservable à son prochain passage, et le Boss reçoit
+-- alors l'e-mail attendu (fin, rappel encore dans sa fenêtre) plutôt que de le perdre. Voulu : aucune marque n'est posée pendant le blocage.
 create function public.reserver_envoi(p_campagne uuid, p_type text default 'fin')
 returns jsonb
 language plpgsql security definer set search_path = ''
@@ -2339,4 +2340,101 @@ begin
   insert into public.moderation (action, compte_id, motif) values ('retablissement', p_compte, v_motif);
   return (select email::text from auth.users where id = p_compte);
 end
+$$;
+
+-- Campagnes pour /admin/campagnes (story 7.4) : titre, slug, statut, Boss et blocage, rien du code, des audits ni des rapports (AD-3).
+-- Filtrées par un morceau de titre, de slug ou de pseudo du Boss (sans joker, sans casse) ; les bloquées d'abord, puis les plus récentes.
+-- shortcut: 200 lignes au plus, sans pagination (la recherche suffit à retrouver une campagne signalée), à revoir au-delà de quelques milliers de campagnes.
+create function public.lister_campagnes(p_recherche text default null)
+returns table (id uuid, slug text, titre text, statut text, boss_pseudo text, bloquee_le timestamptz, motif_blocage text)
+language plpgsql stable security definer set search_path = ''
+as $$
+begin
+  if not public.est_admin() then
+    raise exception 'Réservé à l''administration.';
+  end if;
+  return query
+    select c.id, c.slug, c.titre, c.statut, coalesce(b.pseudo, 'compte supprimé'), c.bloquee_le, c.motif_blocage
+    from public.campagne c left join public.compte b on b.id = c.boss_id
+    where coalesce(p_recherche, '') = '' or position(lower(p_recherche) in lower(c.titre)) > 0
+      or position(lower(p_recherche) in c.slug) > 0 or position(lower(p_recherche) in lower(coalesce(b.pseudo, ''))) > 0
+    order by (c.bloquee_le is not null) desc, c.cree_le desc, c.id
+    limit 200;
+end
+$$;
+
+-- Bloque une campagne (story 7.4, FR37, AD-10) : bloquee_le et motif_blocage sont posés, une ligne moderation porte le motif, et la
+-- fonction rend l'adresse du Boss (null si son compte est supprimé : pas d'e-mail), que le site écrit ensuite (motif, recours). Le
+-- blocage gèle sans rien détruire : campagne_vivante et la vue publique la refusent, l'échéance court (expirer_campagne s'applique
+-- quand même). Refusée pour une campagne expirée (code effacé, déjà invisible : rien à geler) ; publiée et archivée se bloquent
+-- (le classement public se retire). Une campagne bloquée en délibération : prive n'envoie plus de lot et clôture sans la rendre prête.
+create function public.bloquer_campagne(p_campagne uuid, p_motif text)
+returns text
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_motif text := btrim(coalesce(p_motif, ''));
+  v_c public.campagne%rowtype;
+begin
+  if not public.est_admin() then
+    raise exception 'Réservé à l''administration.';
+  end if;
+  if char_length(v_motif) not between 1 and 500 then
+    raise exception 'Le motif fait 1 à 500 caractères.';
+  end if;
+  select * into v_c from public.campagne where id = p_campagne for update;
+  if not found then
+    raise exception 'Campagne introuvable.';
+  end if;
+  if v_c.statut = 'expiree' then
+    raise exception 'Une campagne expirée ne se bloque pas.';
+  end if;
+  if v_c.bloquee_le is not null then
+    raise exception 'Cette campagne est déjà bloquée.';
+  end if;
+  update public.campagne set bloquee_le = now(), motif_blocage = v_motif where id = p_campagne;
+  insert into public.moderation (action, campagne_id, motif) values ('blocage', p_campagne, v_motif);
+  return (select email::text from auth.users where id = v_c.boss_id);
+end
+$$;
+
+-- Débloque une campagne (story 7.4) : bloquee_le et motif_blocage reviennent à null, sans autre effet (statut, dépôts, audits, clé
+-- intacts) ; une ligne moderation porte le motif et la fonction rend l'adresse du Boss. Le Boss relance ou termine alors la
+-- délibération. Une campagne bloquée puis expirée par le cron se débloque aussi (elle reste expirée).
+create function public.debloquer_campagne(p_campagne uuid, p_motif text)
+returns text
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_motif text := btrim(coalesce(p_motif, ''));
+  v_c public.campagne%rowtype;
+begin
+  if not public.est_admin() then
+    raise exception 'Réservé à l''administration.';
+  end if;
+  if char_length(v_motif) not between 1 and 500 then
+    raise exception 'Le motif fait 1 à 500 caractères.';
+  end if;
+  select * into v_c from public.campagne where id = p_campagne for update;
+  if not found then
+    raise exception 'Campagne introuvable.';
+  end if;
+  if v_c.bloquee_le is null then
+    raise exception 'Cette campagne n''est pas bloquée.';
+  end if;
+  update public.campagne set bloquee_le = null, motif_blocage = null where id = p_campagne;
+  insert into public.moderation (action, campagne_id, motif) values ('deblocage', p_campagne, v_motif);
+  return (select email::text from auth.users where id = v_c.boss_id);
+end
+$$;
+
+-- Motif d'une campagne bloquée, pour sa page (story 7.4) : rendu au Boss et aux inscrits seulement, la fonction revérifie (la vue
+-- publique ne montre plus la campagne, et le motif n'est dans aucune vue). Aucune ligne pour tout autre appelant : le 404 reste.
+create function public.lire_blocage(p_slug text)
+returns table (titre text, motif_blocage text)
+language sql stable security definer set search_path = ''
+as $$
+  select c.titre, c.motif_blocage from public.campagne c
+  where c.slug = p_slug and c.bloquee_le is not null and c.statut <> 'expiree'
+    and (c.boss_id = auth.uid() or exists (select 1 from public.participation p where p.campagne_id = c.id and p.compte_id = auth.uid() and p.etat = 'inscrit'))
 $$;

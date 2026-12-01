@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { courrielEntree, courrielExpiration, courrielInactivite, courrielRappel, courrielRetablissement, courrielSuspension } from '../../server/utils/courriel'
+import { courrielBlocage, courrielDeblocage, courrielEntree, courrielExpiration, courrielInactivite, courrielRappel, courrielRetablissement, courrielSuspension } from '../../server/utils/courriel'
 
 describe('e-mail « campagne expirée »', () => {
   it('objet préfixé ; le Boss et le participant lisent chacun leur texte, sans lien', () => {
@@ -72,5 +72,21 @@ describe('e-mails de suspension et de rétablissement', () => {
     const { sujet, texte } = courrielRetablissement('Erreur\r\nBcc: autre@example.org')
     expect(sujet).toBe('Ton compte Code Tank est rétabli')
     expect(texte).toContain('Motif de ybdn : Erreur')
+  })
+})
+
+describe('e-mails de blocage et de déblocage d\'une campagne', () => {
+  it('blocage : titre et motif dans le corps, recours support@ybdn.io, aucun lien', () => {
+    const { sujet, texte } = courrielBlocage('Mon défi', 'Contenu contraire à la charte')
+    expect(sujet).toBe('Ta campagne Code Tank est bloquée')
+    expect(texte).toContain('« Mon défi »')
+    expect(texte).toContain('Motif de ybdn : Contenu contraire à la charte')
+    expect(texte).toContain('support@ybdn.io')
+    expect(texte).not.toMatch(/https?:\/\//)
+  })
+  it('déblocage : motif dans le corps, un titre à retours à la ligne ne touche pas l\'objet', () => {
+    const { sujet, texte } = courrielDeblocage('A\r\nBcc: autre@example.org', 'Erreur de ybdn')
+    expect(sujet).toBe('Ta campagne Code Tank est débloquée')
+    expect(texte).toContain('Motif de ybdn : Erreur de ybdn')
   })
 })
