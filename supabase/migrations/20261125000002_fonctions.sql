@@ -2459,7 +2459,7 @@ declare
   v_motif text := btrim(coalesce(p_motif, ''));
   v_c public.campagne%rowtype;
 begin
-  select * into v_c from public.campagne where id = p_campagne for share;
+  select * into v_c from public.campagne where id = p_campagne for update;
   if not found or v_c.statut in ('brouillon', 'expiree') or v_c.bloquee_le is not null
     or (v_c.visibilite = 'invitation'
       and not exists (select 1 from public.participation where campagne_id = p_campagne and compte_id = auth.uid() and etat = 'inscrit')) then
