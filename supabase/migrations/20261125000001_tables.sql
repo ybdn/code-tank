@@ -264,3 +264,20 @@ create table public.moderation (
   cree_le timestamptz not null default now(),
   constraint moderation_cible check (num_nonnulls(compte_id, campagne_id) = 1 and (action in ('blocage', 'deblocage')) = (campagne_id is not null))
 );
+
+-- Signalement (story 7.1, FR36) : un compte signale une campagne qui pose problème, ybdn le traite avec une décision envoyée à l'auteur.
+-- Écrit par signaler et traiter_signalement seules. auteur_id part avec le compte (cascade, comme moderation) : un signalement dont
+-- l'auteur est parti n'a plus de destinataire pour la décision, et le motif est une donnée personnelle qu'on ne garde pas sans lui ;
+-- il part aussi avec la campagne. lien : l'adresse de la page, posée par signaler, jamais reçue. traite_le : début de la purge (un an).
+create table public.signalement (
+  id uuid primary key default gen_random_uuid(),
+  etat text not null default 'ouvert' check (etat in ('ouvert', 'traite')),
+  auteur_id uuid not null references public.compte on delete cascade,
+  campagne_id uuid not null references public.campagne on delete cascade,
+  lien text not null check (char_length(lien) between 1 and 100),
+  motif text not null check (char_length(motif) between 1 and 500),
+  decision text check (char_length(decision) between 1 and 500),
+  cree_le timestamptz not null default now(),
+  traite_le timestamptz,
+  constraint signalement_traite check ((etat = 'traite') = (decision is not null and traite_le is not null))
+);

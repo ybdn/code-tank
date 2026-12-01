@@ -134,3 +134,11 @@ export function courrielDeblocage(titre: string, motif: string) {
     texte: `Ta campagne « ${titre} » est débloquée : elle reprend là où elle s'était arrêtée, tu peux relancer ou terminer la délibération si elle était en cours. Si la date des résultats est passée entre-temps, elle expirera.\n\nMotif de ybdn : ${motif}`,
   }
 }
+
+// E-mail « suite d'un signalement » (story 7.1) à l'auteur : la décision de ybdn dans le corps seulement, sans le motif qu'il a écrit.
+export function courrielSignalement(titre: string, decision: string) {
+  return {
+    sujet: 'Suite de ton signalement sur Code Tank',
+    texte: `Merci de ton signalement de la campagne « ${titre} ». Nous l'avons examiné.\n\nDécision de ybdn : ${decision}`,
+  }
+}

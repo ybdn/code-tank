@@ -20,6 +20,7 @@ Code Tank est un concours de code ouvert aux développeurs majeurs, à l'adresse
 | E-mail de contact et sa vérification | Vérifier le compte, t'envoyer la décision d'autorisation et les résultats | Exécution de la charte du concours | Durée de vie du compte. Candidature refusée ou en liste d'attente&nbsp;: voir § 6 |
 | Motivation (trois lignes) et lien du dépôt cité | Aider l'organisateur à autoriser un compte | Exécution de la charte du concours&nbsp;; intérêt légitime (lutte contre les faux comptes) | Durée de vie du compte. Candidature refusée ou en liste d'attente&nbsp;: voir § 6 |
 | Motif d'une décision sur ton compte (entrée, suspension, rétablissement) | T'expliquer la décision de l'organisateur par e-mail et en garder la trace | Exécution de la charte du concours&nbsp;; intérêt légitime (protéger les autres participants) | Durée de vie du compte |
+| Signalement d'une campagne (ton motif, le lien de la campagne, la date, la décision de l'organisateur) | Permettre à l'organisateur de modérer et te répondre par e-mail | Exécution de la charte du concours&nbsp;; intérêt légitime (protéger les autres participants) | Voir § 6 |
 | Déclaration «&nbsp;18 ans ou plus&nbsp;» (date) | Réserver le concours aux majeurs | Exécution de la charte du concours | Durée de vie du compte |
 | Pseudo | Affichage public (classement, résultats). C'est la seule donnée publique. | Exécution de la charte du concours | Tant que le compte existe&nbsp;; ensuite la ligne du classement passe sous «&nbsp;candidat supprimé&nbsp;» |
 | Archive zip et code extrait | Analyse du code par Claude, contrôles du dépôt | Exécution de la charte du concours (dépôt et analyse)&nbsp;; intérêt légitime pour les contrôles contre le code malveillant | Effacés 30 jours après la publication des résultats (à l'archivage) |
@@ -85,6 +86,7 @@ Nous te demandons de ne déposer aucun secret et aucun code confidentiel.
 |---|---|
 | Compte (identifiant GitHub, données GitHub lues, vrai nom, e-mail, motivation, déclaration d'âge) | Durée de vie du compte. Compte sans connexion depuis 24 mois&nbsp;: prévenu par e-mail, puis supprimé 30 jours après, sauf connexion de ta part. Si l'adresse n'est pas vérifiée, le compte est supprimé sans avertissement |
 | Motifs de modération de ton compte | Supprimés avec le compte |
+| Tes signalements | Supprimés avec ton compte&nbsp;; un signalement traité est effacé un an après son traitement |
 | Résultats (rapports, scores, entretiens) | Rapports et entretiens&nbsp;: gardés tant que le compte existe, supprimés avec lui. Scores et notes par critère&nbsp;: ils restent sur la ligne du classement, devenue anonyme («&nbsp;candidat supprimé&nbsp;») quand le compte est supprimé |
 | Candidature refusée | Effacée 30 jours après la décision |
 | Candidature en liste d'attente | Conservée tant que tu veux y rester. Nous te demandons une confirmation tous les 12 mois. Sans réponse sous 30 jours après la demande, elle est effacée. Sans adresse vérifiée ou utilisable, elle est effacée sans e-mail au moment où la confirmation serait demandée. |

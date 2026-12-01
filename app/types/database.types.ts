@@ -419,6 +419,62 @@ isOneToOne: true
                   Relationships: [
                     
                   ]
+                },"signalement": {
+                  Row: {
+                    "auteur_id": string,"campagne_id": string,"cree_le": string,"decision": string | null,"etat": string,"id": string,"lien": string,"motif": string,"traite_le": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "auteur_id": string,"campagne_id": string,"cree_le"?: string,"decision"?: string | null,"etat"?: string,"id"?: string,"lien": string,"motif": string,"traite_le"?: string | null
+                  }
+                  Update: {
+                    "auteur_id"?: string,"campagne_id"?: string,"cree_le"?: string,"decision"?: string | null,"etat"?: string,"id"?: string,"lien"?: string,"motif"?: string,"traite_le"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "signalement_auteur_id_fkey"
+      columns: ["auteur_id"]
+isOneToOne: false
+      referencedRelation: "compte"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "signalement_campagne_id_fkey"
+      columns: ["campagne_id"]
+isOneToOne: false
+      referencedRelation: "campagne"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "signalement_campagne_id_fkey"
+      columns: ["campagne_id"]
+isOneToOne: false
+      referencedRelation: "campagne_calculee"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "signalement_campagne_id_fkey"
+      columns: ["campagne_id"]
+isOneToOne: false
+      referencedRelation: "campagne_phase"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "signalement_campagne_id_fkey"
+      columns: ["campagne_id"]
+isOneToOne: false
+      referencedRelation: "classement"
+      referencedColumns: ["campagne_id"]
+    },{
+      foreignKeyName: "signalement_campagne_id_fkey"
+      columns: ["campagne_id"]
+isOneToOne: false
+      referencedRelation: "mon_entretien"
+      referencedColumns: ["campagne_id"]
+    },{
+      foreignKeyName: "signalement_campagne_id_fkey"
+      columns: ["campagne_id"]
+isOneToOne: false
+      referencedRelation: "rapport"
+      referencedColumns: ["campagne_id"]
+    }
+                  ]
                 },"telechargement": {
                   Row: {
                     "campagne_id": string,"compte_id": string | null,"depot_id": string | null,"id": string,"telecharge_le": string
@@ -737,6 +793,11 @@ isOneToOne: false
               "cree_le": string,"derniere_connexion": string,"email": string,"etat": string,"id": string,"pseudo": string
             }[]
                            },
+"lister_signalements":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "cree_le": string,"decision": string,"etat": string,"id": string,"lien": string,"motif": string,"titre": string,"traite_le": string
+            }[]
+                           },
 "marquer_envoye":
 { Args: { "p_audits": (string)[],"p_batch_id": string }; Returns: number
                            },
@@ -815,6 +876,9 @@ isOneToOne: false
 "se_desinscrire":
 { Args: { "p_campagne": string }; Returns: undefined
                            },
+"signaler":
+{ Args: { "p_campagne": string,"p_motif": string }; Returns: undefined
+                           },
 "sinscrire":
 { Args: { "p_campagne": string,"p_connaissance": boolean,"p_jeton"?: string }; Returns: undefined
                            },
@@ -829,6 +893,9 @@ isOneToOne: false
                            },
 "terminer_deliberation":
 { Args: { "p_campagne": string,"p_compte": string }; Returns: string
+                           },
+"traiter_signalement":
+{ Args: { "p_decision": string,"p_signalement": string }; Returns: string
                            },
 "verifier_reglages":
 { Args: { "p_brief": string,"p_cloture": string,"p_langages": (string)[],"p_max_participants": number,"p_ouverture": string,"p_resultats": string,"p_role_boss": string,"p_theme": string,"p_titre": string,"p_visibilite": string }; Returns: undefined

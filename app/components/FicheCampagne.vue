@@ -91,6 +91,32 @@ onBeforeUnmount(() => {
   clearTimeout(minuterie)
 })
 
+// Signalement (story 7.1) : un compte connecté et actif écrit un motif ; la base revérifie que la campagne lui est visible et la limite par compte.
+// Un visiteur lit l'adresse du support à la place.
+const signalement = ref(false)
+const motifSignalement = ref('')
+const annonceSignalement = ref('')
+const alerteSignalement = ref('')
+const titreSignalement = useTemplateRef<HTMLElement>('titreSignalement')
+async function signaler() {
+  if (occupe.value) return
+  occupe.value = true
+  annonceSignalement.value = ''
+  alerteSignalement.value = ''
+  try {
+    await $fetch(`/api/campagnes/${encodeURIComponent(data.value!.slug)}/signalement`, { method: 'POST', body: { motif: motifSignalement.value } })
+    signalement.value = false
+    motifSignalement.value = ''
+    annonceSignalement.value = 'Merci, ton signalement est envoyé. Tu recevras la suite par e-mail.'
+  } catch (e) {
+    alerteSignalement.value = (e as { data?: { message?: string } }).data?.message ?? 'Une erreur est survenue.'
+  } finally {
+    occupe.value = false
+  }
+  await nextTick()
+  titreSignalement.value?.focus()
+}
+
 async function agir(methode: 'POST' | 'DELETE', fait: string) {
   // aria-disabled plutôt que disabled : le bouton garde le focus pendant l'envoi.
   if (occupe.value) return
@@ -204,6 +230,24 @@ async function agir(methode: 'POST' | 'DELETE', fait: string) {
         </ul>
         <p v-if="data.role_boss === 'juge'">Le Boss vote&nbsp;: 33&nbsp;% du score final. Les quatre agents comptent pour les deux tiers restants.</p>
         <p v-else>Le Boss joue&nbsp;: les quatre agents notent seuls.</p>
+
+        <h2 ref="titreSignalement" tabindex="-1">Signaler</h2>
+        <p role="status" aria-live="polite">{{ annonceSignalement }}</p>
+        <p v-if="alerteSignalement" role="alert" class="avis avis--erreur">{{ alerteSignalement }}</p>
+        <p v-if="!data.connecte">Un problème avec cette campagne&nbsp;? Écris à <a href="mailto:support@ybdn.io">support@ybdn.io</a>.</p>
+        <p v-else-if="!data.compte_actif">Ton compte n'est pas actif : tu ne peux pas signaler.</p>
+        <p v-else-if="data.visibilite === 'invitation' && !data.inscrit">Seuls les inscrits signalent une campagne sur invitation.</p>
+        <form v-else-if="signalement" @submit.prevent="signaler">
+          <div class="champ">
+            <label for="motif-signalement">Motif</label>
+            <textarea id="motif-signalement" v-model="motifSignalement" rows="3" maxlength="500" required />
+          </div>
+          <p class="btns">
+            <button class="btn btn--primary" type="submit" :aria-disabled="occupe">Envoyer le signalement</button>
+            <button class="btn" type="button" @click="signalement = false">Annuler</button>
+          </p>
+        </form>
+        <p v-else class="btns"><button class="btn" type="button" @click="signalement = true">Signaler cette campagne</button></p>
       </template>
     </div>
   </section>

@@ -2161,7 +2161,7 @@ $$;
 -- Journaux d'une campagne terminée depuis plus d'un an : telechargement et engagement. « Terminée » : publiee et archivee comptent
 -- depuis publiee_le ; expiree depuis date_resultats (aucune colonne ne date l'expiration : elle suit l'échéance, sauf la suppression du
 -- compte d'un Boss, plus tôt, qui ne fait que retarder la purge). Les autres statuts ne sont pas terminés. Rend le nombre de lignes
--- effacées. 5 000 de chaque au plus par passage. La purge des signalements arrive avec leur table (story 7.1).
+-- effacées. 5 000 de chaque au plus par passage. Les signalements traités depuis plus d'un an (traite_le, story 7.1) partent aussi.
 -- shortcut: une campagne expirée est datée de date_resultats ; à revoir si une colonne expiree_le apparaît.
 create function public.purger_journaux()
 returns integer
@@ -2175,8 +2175,11 @@ as $$
       select x.id from public.telechargement x join fin on fin.id = x.campagne_id limit 5000) returning 1),
   e as (
     delete from public.engagement where id in (
-      select x.id from public.engagement x join fin on fin.id = x.campagne_id limit 5000) returning 1)
-  select ((select count(*) from t) + (select count(*) from e))::integer
+      select x.id from public.engagement x join fin on fin.id = x.campagne_id limit 5000) returning 1),
+  s as (
+    delete from public.signalement where id in (
+      select id from public.signalement where etat = 'traite' and traite_le < now() - interval '1 year' limit 5000) returning 1)
+  select ((select count(*) from t) + (select count(*) from e) + (select count(*) from s))::integer
 $$;
 
 -- Envois abandonnés (AD-11) : refuse toute réception encore en_attente après 3 tentatives ou 24 h (motif CONTROLE_IMPOSSIBLE, comme
@@ -2437,4 +2440,84 @@ as $$
   select c.titre, c.motif_blocage from public.campagne c
   where c.slug = p_slug and c.bloquee_le is not null and c.statut <> 'expiree'
     and (c.boss_id = auth.uid() or exists (select 1 from public.participation p where p.campagne_id = c.id and p.compte_id = auth.uid() and p.etat = 'inscrit'))
+$$;
+
+-- Signalements (story 7.1, FR36) -------------------------------------------------------------------------------------------------
+
+-- Signale une campagne (compte actif, 5 signalements par 24 h et par compte). Elle doit être visible de l'appelant, comme dans
+-- campagne_phase : ni brouillon, ni expirée, ni bloquée, et sur invitation seulement pour un inscrit ; sinon le même message fixe
+-- d'introuvable (ne révèle rien). Le lien est celui de la page, posé ici. Plusieurs signalements d'une même campagne sont permis :
+-- la limite de débit les borne.
+create function public.signaler(p_campagne uuid, p_motif text)
+returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_motif text := btrim(coalesce(p_motif, ''));
+  v_c public.campagne%rowtype;
+begin
+  select * into v_c from public.campagne where id = p_campagne;
+  if not found or v_c.statut in ('brouillon', 'expiree') or v_c.bloquee_le is not null
+    or (v_c.visibilite = 'invitation'
+      and not exists (select 1 from public.participation where campagne_id = p_campagne and compte_id = auth.uid() and etat = 'inscrit')) then
+    raise exception 'Campagne introuvable.' using errcode = 'CT404';
+  end if;
+  if not public.compte_actif() then
+    raise exception 'Ton compte n''est pas actif.';
+  end if;
+  if char_length(v_motif) not between 1 and 500 then
+    raise exception 'Le motif fait 1 à 500 caractères.';
+  end if;
+  if public.consommer_debit(encode(sha256(convert_to(auth.uid()::text || ':compte', 'UTF8')), 'hex'), 'signalement', 5, 86400) > 0 then
+    raise exception 'Trop de signalements depuis ton compte. Réessaie plus tard.' using errcode = 'CT429';
+  end if;
+  insert into public.signalement (auteur_id, campagne_id, lien, motif) values (auth.uid(), p_campagne, '/campagnes/' || v_c.slug, v_motif);
+end
+$$;
+
+-- Signalements pour /admin/signalements : motif, lien, titre de la campagne, état et décision, rien du code, des audits ni des rapports
+-- (AD-3), ni l'auteur. Les ouverts d'abord, puis les plus récents.
+-- shortcut: 200 lignes au plus, sans pagination, à revoir si les signalements traités s'accumulent au point de cacher d'anciens ouverts.
+create function public.lister_signalements()
+returns table (id uuid, titre text, lien text, motif text, etat text, decision text, cree_le timestamptz, traite_le timestamptz)
+language plpgsql stable security definer set search_path = ''
+as $$
+begin
+  if not public.est_admin() then
+    raise exception 'Réservé à l''administration.';
+  end if;
+  return query
+    select s.id, c.titre, s.lien, s.motif, s.etat, s.decision, s.cree_le, s.traite_le
+    from public.signalement s join public.campagne c on c.id = s.campagne_id
+    order by (s.etat = 'ouvert') desc, s.cree_le desc, s.id
+    limit 200;
+end
+$$;
+
+-- Traite un signalement ouvert : la décision (1 à 500 caractères) est écrite, il passe traite, et la fonction rend l'adresse de
+-- l'auteur pour l'e-mail « suite d'un signalement ». Un second traitement est refusé (un acte de ybdn = un e-mail).
+create function public.traiter_signalement(p_signalement uuid, p_decision text)
+returns text
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_decision text := btrim(coalesce(p_decision, ''));
+  v_s public.signalement%rowtype;
+begin
+  if not public.est_admin() then
+    raise exception 'Réservé à l''administration.';
+  end if;
+  if char_length(v_decision) not between 1 and 500 then
+    raise exception 'La décision fait 1 à 500 caractères.';
+  end if;
+  select * into v_s from public.signalement where id = p_signalement for update;
+  if not found then
+    raise exception 'Signalement introuvable.';
+  end if;
+  if v_s.etat <> 'ouvert' then
+    raise exception 'Ce signalement est déjà traité.';
+  end if;
+  update public.signalement set etat = 'traite', decision = v_decision, traite_le = now() where id = p_signalement;
+  return (select email::text from auth.users where id = v_s.auteur_id);
+end
 $$;

@@ -72,7 +72,7 @@ async function modererCompte() {
   <section class="section admin">
     <div class="wrap texte">
       <h1>Utilisateurs</h1>
-      <p><NuxtLink to="/admin">Mode d'accès</NuxtLink> · <NuxtLink to="/admin/campagnes">Campagnes</NuxtLink></p>
+      <p><NuxtLink to="/admin">Mode d'accès</NuxtLink> · <NuxtLink to="/admin/campagnes">Campagnes</NuxtLink> · <NuxtLink to="/admin/signalements">Signalements</NuxtLink></p>
       <form class="form" role="search" @submit.prevent>
         <div class="champ">
           <label for="filtre-etat">État</label>

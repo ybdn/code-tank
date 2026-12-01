@@ -40,7 +40,7 @@ async function enregistrer() {
   <section class="section admin">
     <div class="wrap texte texte--etroit">
       <h1>Mode d'accès</h1>
-      <p><NuxtLink to="/admin/utilisateurs">Utilisateurs</NuxtLink> · <NuxtLink to="/admin/campagnes">Campagnes</NuxtLink></p>
+      <p><NuxtLink to="/admin/utilisateurs">Utilisateurs</NuxtLink> · <NuxtLink to="/admin/campagnes">Campagnes</NuxtLink> · <NuxtLink to="/admin/signalements">Signalements</NuxtLink></p>
       <p v-if="error" role="alert" class="avis avis--erreur">Le mode d'accès ne peut pas être lu pour le moment.</p>
       <template v-else-if="data">
         <p>Mode courant&nbsp;: <strong>{{ libelle(data.mode) }}</strong>.</p>

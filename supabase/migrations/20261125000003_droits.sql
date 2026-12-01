@@ -269,3 +269,13 @@ revoke all on function public.lister_comptes(text, text), public.faire_entrer(uu
 grant execute on function public.lister_comptes(text, text), public.faire_entrer(uuid[], text), public.suspendre_compte(uuid, text),
   public.retablir_compte(uuid, text), public.lister_campagnes(text), public.bloquer_campagne(uuid, text), public.debloquer_campagne(uuid, text),
   public.lire_blocage(text) to authenticated;
+
+-- Signalements (story 7.1) : chaque compte lit les siens et rien d'autre ; aucune écriture directe, pas même du rôle de service :
+-- signaler (compte actif, limite de débit par compte), lister_signalements et traiter_signalement (est_admin() dans la fonction),
+-- authenticated seul.
+alter table public.signalement enable row level security;
+revoke all on public.signalement from service_role;
+grant select on public.signalement to authenticated;
+create policy signalement_lecture on public.signalement for select to authenticated using (auteur_id = (select auth.uid()));
+revoke all on function public.signaler(uuid, text), public.lister_signalements(), public.traiter_signalement(uuid, text) from public, anon, service_role;
+grant execute on function public.signaler(uuid, text), public.lister_signalements(), public.traiter_signalement(uuid, text) to authenticated;

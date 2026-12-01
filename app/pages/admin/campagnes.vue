@@ -42,7 +42,7 @@ async function moderer() {
   <section class="section admin">
     <div class="wrap texte">
       <h1>Campagnes</h1>
-      <p><NuxtLink to="/admin">Mode d'accès</NuxtLink> · <NuxtLink to="/admin/utilisateurs">Utilisateurs</NuxtLink></p>
+      <p><NuxtLink to="/admin">Mode d'accès</NuxtLink> · <NuxtLink to="/admin/utilisateurs">Utilisateurs</NuxtLink> · <NuxtLink to="/admin/signalements">Signalements</NuxtLink></p>
       <form class="form" role="search" @submit.prevent>
         <div class="champ">
           <label for="filtre-q">Titre, adresse ou pseudo du Boss</label>
