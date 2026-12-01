@@ -259,8 +259,10 @@ grant execute on function public.supprimer_compte(uuid), public.reserver_inactiv
   public.inactifs_a_supprimer(), public.reinitialiser_inactivite() to service_role;
 
 -- Modération (epic 7) : moderation sans politique ni droit client ni droit du rôle de service (écrite par les RPC admin seules, lue
--- par personne depuis le site). lister_comptes et faire_entrer : authenticated seul, la garde est_admin() vit dans la fonction.
+-- par personne depuis le site). lister_comptes, faire_entrer, suspendre_compte et retablir_compte : authenticated seul, la garde est_admin() vit dans la fonction.
 alter table public.moderation enable row level security;
 revoke all on public.moderation from service_role;
-revoke all on function public.lister_comptes(text, text), public.faire_entrer(uuid[], text) from public, anon, service_role;
-grant execute on function public.lister_comptes(text, text), public.faire_entrer(uuid[], text) to authenticated;
+revoke all on function public.lister_comptes(text, text), public.faire_entrer(uuid[], text), public.suspendre_compte(uuid, text),
+  public.retablir_compte(uuid, text) from public, anon, service_role;
+grant execute on function public.lister_comptes(text, text), public.faire_entrer(uuid[], text), public.suspendre_compte(uuid, text),
+  public.retablir_compte(uuid, text) to authenticated;

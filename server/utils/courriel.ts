@@ -103,3 +103,19 @@ export function courrielEntree(motif: string) {
     texte: `Ton compte Code Tank est ouvert : tu peux désormais créer des campagnes, t'inscrire à celles des autres et y déposer ton code. Ton pseudo est maintenant figé.\n\nMotif de ybdn : ${motif}`,
   }
 }
+
+// E-mails de modération d'un compte (story 7.3, AD-12, SPECS § 11) : le motif de ybdn (texte saisi) figure dans le corps seulement,
+// jamais dans l'objet. La suspension donne le recours (support@ybdn.io). Pas de lien, aucun paramètre de pistage.
+export function courrielSuspension(motif: string) {
+  return {
+    sujet: 'Ton compte Code Tank est suspendu',
+    texte: `Ton compte Code Tank est suspendu : tu ne peux plus créer de campagne, t'inscrire ni déposer de code, et ta campagne en cours, si tu en avais une, a expiré. Tes résultats déjà publiés restent affichés.\n\nMotif de ybdn : ${motif}\n\nTu veux contester cette décision ? Écris à support@ybdn.io.`,
+  }
+}
+
+export function courrielRetablissement(motif: string) {
+  return {
+    sujet: 'Ton compte Code Tank est rétabli',
+    texte: `Ton compte Code Tank est rétabli : tu peux de nouveau créer des campagnes, t'inscrire et déposer ton code. Une campagne expirée à ta suspension le reste.\n\nMotif de ybdn : ${motif}`,
+  }
+}

@@ -15,7 +15,7 @@ select is_empty($$
       'creer_campagne', 'modifier_campagne', 'supprimer_brouillon', 'ouvrir_campagne', 'sinscrire', 'se_desinscrire',
       'lire_invitation', 'regenerer_invitation', 'peut_deposer', 'deposer', 'retirer_depot', 'estimer_pire_cas', 'depense_audits',
       'progression_deliberation', 'depots_du_boss', 'journaliser_telechargement', 'voter', 'verrouiller_votes', 'regler_replique', 'enregistrer_decision', 'publier_campagne',
-      'lister_comptes', 'faire_entrer'))
+      'lister_comptes', 'faire_entrer', 'suspendre_compte', 'retablir_compte'))
 $$, 'aucune fonction exécutable par anon ni authenticated, hors les gardes est_admin et compte_actif et les RPC gardées pour authenticated');
 select is_empty($$
   select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace

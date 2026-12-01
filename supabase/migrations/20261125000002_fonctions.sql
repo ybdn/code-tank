@@ -2271,3 +2271,72 @@ begin
     select e.id, u.email::text from e join auth.users u on u.id = e.id;
 end
 $$;
+
+-- Suspend un compte actif (story 7.3, FR4, FR31) : il passe suspendu (compte_actif() le refuse alors partout : créer, s'inscrire,
+-- déposer…), une ligne moderation porte le motif, et ses campagnes non publiées expirent par expirer_campagne. Ses résultats déjà
+-- publiés restent lisibles. Rend l'adresse du compte, que le site écrit ensuite (motif et recours). Les chemins que rend
+-- expirer_campagne ne sont pas effacés ici : objets_abandonnes (story 6.6) rend à son prochain passage les objets d'une campagne
+-- expirée, et le cron envoie les e-mails de la story 6.1 (expirations_a_prevenir). Verrou du compte puis de chaque campagne, dans l'ordre des id.
+-- shortcut: ses participations à des campagnes d'autres Boss restent (il ne peut plus déposer, son dépôt déjà fait est jugé) ; à revoir si ybdn veut le retirer.
+create function public.suspendre_compte(p_compte uuid, p_motif text)
+returns text
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_motif text := btrim(coalesce(p_motif, ''));
+  v_etat text;
+  v_id uuid;
+begin
+  if not public.est_admin() then
+    raise exception 'Réservé à l''administration.';
+  end if;
+  if char_length(v_motif) not between 1 and 500 then
+    raise exception 'Le motif fait 1 à 500 caractères.';
+  end if;
+  if p_compte = auth.uid() then
+    raise exception 'Tu ne peux pas suspendre ton propre compte.';
+  end if;
+  select etat into v_etat from public.compte where id = p_compte for update;
+  if not found then
+    raise exception 'Compte introuvable.';
+  end if;
+  if v_etat <> 'actif' then
+    raise exception 'Seul un compte actif se suspend.';
+  end if;
+  update public.compte set etat = 'suspendu', etat_le = now() where id = p_compte;
+  insert into public.moderation (action, compte_id, motif) values ('suspension', p_compte, v_motif);
+  for v_id in select id from public.campagne where boss_id = p_compte and statut in ('brouillon', 'ouverte', 'deliberation', 'prete') order by id loop
+    perform public.expirer_campagne(v_id);
+  end loop;
+  return (select email::text from auth.users where id = p_compte);
+end
+$$;
+
+-- Rétablit un compte suspendu (story 7.3) : il redevient actif, une ligne moderation porte le motif, et la fonction rend son adresse
+-- pour l'e-mail de rétablissement. Une campagne expirée à la suspension le reste (expirer_campagne est sans retour).
+create function public.retablir_compte(p_compte uuid, p_motif text)
+returns text
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_motif text := btrim(coalesce(p_motif, ''));
+  v_etat text;
+begin
+  if not public.est_admin() then
+    raise exception 'Réservé à l''administration.';
+  end if;
+  if char_length(v_motif) not between 1 and 500 then
+    raise exception 'Le motif fait 1 à 500 caractères.';
+  end if;
+  select etat into v_etat from public.compte where id = p_compte for update;
+  if not found then
+    raise exception 'Compte introuvable.';
+  end if;
+  if v_etat <> 'suspendu' then
+    raise exception 'Seul un compte suspendu se rétablit.';
+  end if;
+  update public.compte set etat = 'actif', etat_le = now() where id = p_compte;
+  insert into public.moderation (action, compte_id, motif) values ('retablissement', p_compte, v_motif);
+  return (select email::text from auth.users where id = p_compte);
+end
+$$;

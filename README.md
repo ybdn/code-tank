@@ -40,6 +40,15 @@ pnpm build
   plutôt qu'un doublon, jamais rejoué) ; rend `{ entres, prevenus }`. Configuration d'e-mail manquante : **500** avant toute entrée.
   Corps non JSON : **415** ; comptes mal formés : **400** ; règle refusée : **409**. Page : `/admin/utilisateurs` (filtre par état,
   recherche, sélection par lot, motif), liée depuis « Mode d'accès » (`/admin`).
+- `POST /api/admin/comptes` `{ compte: uuid, motif, action: 'suspendre' | 'retablir' }` : suspend un compte `actif` (RPC
+  `suspendre_compte`) ou rétablit un compte `suspendu` (`retablir_compte`), une ligne `moderation` par acte, puis envoie au compte
+  l'e-mail avec le motif (suspension : recours `support@ybdn.io`) ; rend `{ prevenu }`. Un envoi direct, sans marque : un e-mail perdu
+  plutôt qu'un doublon, jamais rejoué. Configuration d'e-mail manquante : **500** avant tout changement. Corps non JSON : **415** ;
+  compte ou action mal formés : **400** ; règle refusée (propre compte, mauvais état, motif) : **409**. Un compte suspendu ne crée,
+  ne s'inscrit ni ne dépose plus (`compte_actif()`), ses résultats publiés restent lisibles ; ses campagnes non publiées expirent
+  (`expirer_campagne`) et le cron quotidien envoie les e-mails d'expiration (story 6.1) et efface les objets restés dans le bucket
+  (`objets_abandonnes`) ; le rétablissement ne rouvre aucune campagne expirée. Boutons « Suspendre » et « Rétablir » sur
+  `/admin/utilisateurs`.
 - `GET /api/boss` : état du compte connecté (`etat`) et ses campagnes, lus sous son JWT (RLS). `POST /api/boss` : crée une campagne en
   brouillon par la RPC `creer_campagne` (compte actif, une seule campagne active ; un brouillon échu passe d'abord en
   `expiree`), renvoie `{ slug }`.
@@ -281,9 +290,11 @@ Trois migrations datées du même jour (AD-13) :
   pseudo ; compte `actif` en mode `ouvert`, `en_attente` en mode `liste_attente`, refus en mode `ferme`) ;
   `regler_mode_acces` (garde `est_admin()`, trois modes) ; `changer_pseudo` (compte de l'appelant, `en_attente` seulement) ;
   modération (epic 7) : `lister_comptes(etat, recherche)` et `faire_entrer(comptes[], motif)` (garde `est_admin()`, verrou des
-  comptes dans l'ordre des id, écrit `moderation` et `entree_prevenue_le`) ; la table `moderation` (`action` parmi `entree`,
+  comptes dans l'ordre des id, écrit `moderation` et `entree_prevenue_le`) ; `suspendre_compte(compte, motif)` et
+  `retablir_compte(compte, motif)` (garde `est_admin()`, verrou du compte, écrit `moderation`, rendent l'adresse ; la suspension
+  expire les campagnes non publiées du Boss) ; la table `moderation` (`action` parmi `entree`,
   `suspension`, `retablissement`, `blocage`, `deblocage` ; `compte_id` ou `campagne_id` ; `motif` 1 à 500 ; `cree_le`) sert aussi
-  aux stories 7.3 et 7.4 ;
+  à la story 7.4 ;
   gardes `est_boss(campagne)` et `campagne_vivante(campagne)` (non bloquée, échéance non passée) ; déclencheur
   `garder_transition` (graphe d'AD-2, quel que soit l'écrivain) ; `creer_campagne` (slug tiré du titre),
   `modifier_campagne`, `supprimer_brouillon` et `ouvrir_campagne` (brouillon dont la clôture des dépôts est à venir), qui
@@ -369,7 +380,7 @@ Trois migrations datées du même jour (AD-13) :
   `ligne` entière ≥ 1.
 - `…_droits.sql` : RLS sur toutes les tables ; fonctions du socle réservées au rôle de service ; `compte` lisible par son
   propriétaire seul, `creer_compte` exécutable par `service_role` seul ; gardes, `regler_mode_acces` et `changer_pseudo`
-  par `authenticated` seul (leurs règles vivent dans les fonctions) ; `lister_comptes` et `faire_entrer` de même ; `moderation`
+  par `authenticated` seul (leurs règles vivent dans les fonctions) ; `lister_comptes`, `faire_entrer`, `suspendre_compte` et `retablir_compte` de même ; `moderation`
   sans politique ni droit client ni droit du rôle de service ; `reglage` lisible par l'admin seul (RLS sur
   `est_admin()`), sans droit du rôle de service ; `critere` en lecture seule pour tous,
   rôle de service compris,

@@ -79,3 +79,9 @@ export async function prevenirEntrees(event: H3Event, adresses: string[], motif:
   const envois = await Promise.all(adresses.map((a) => envoyer(config, 'entrée', a, sujet, texte)))
   return envois.filter(Boolean).length
 }
+
+// E-mail de suspension ou de rétablissement (story 7.3) au compte que la fonction vient de passer d'état : un seul envoi direct, sans marque
+// (une action de ybdn = un e-mail ; un envoi en échec n'est pas rejoué, même limite que ci-dessus). Vrai si l'e-mail est parti.
+export async function prevenirModeration(event: H3Event, adresse: string | null, courriel: { sujet: string; texte: string }): Promise<boolean> {
+  return adresse ? envoyer(useRuntimeConfig(event), 'modération', adresse, courriel.sujet, courriel.texte) : false
+}

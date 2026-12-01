@@ -43,6 +43,29 @@ async function faireEntrer() {
     occupe.value = false
   }
 }
+
+// Suspension ou rétablissement d'un seul compte à la fois, avec son motif (story 7.3) : la ligne choisie ouvre le formulaire dessous.
+const cible = ref<{ compte: Compte; action: 'suspendre' | 'retablir' } | null>(null)
+const motifCompte = ref('')
+const choisir = (compte: Compte, action: 'suspendre' | 'retablir') => { cible.value = { compte, action }; motifCompte.value = ''; annonce.value = ''; alerte.value = '' }
+
+async function modererCompte() {
+  if (occupe.value || !cible.value) return
+  annonce.value = ''
+  alerte.value = ''
+  occupe.value = true
+  const { compte, action } = cible.value
+  try {
+    const r = await $fetch<{ prevenu: boolean }>('/api/admin/comptes', { method: 'POST', body: { compte: compte.id, motif: motifCompte.value, action } })
+    annonce.value = `${compte.pseudo} : compte ${action === 'suspendre' ? 'suspendu' : 'rétabli'}, ${r.prevenu ? 'e-mail envoyé' : 'e-mail non envoyé'}.`
+    cible.value = null
+    await refresh()
+  } catch (e) {
+    alerte.value = (e as { data?: { message?: string } }).data?.message ?? 'Une erreur est survenue.'
+  } finally {
+    occupe.value = false
+  }
+}
 </script>
 
 <template>
@@ -73,7 +96,7 @@ async function faireEntrer() {
                   <th scope="col">
                     <input type="checkbox" :checked="toutChoisi" :disabled="!entrables.length" aria-label="Choisir les comptes en attente affichés (50 au plus)" @change="basculer">
                   </th>
-                  <th scope="col">Pseudo</th><th scope="col">E-mail</th><th scope="col">État</th><th scope="col">Créé le</th><th scope="col">Dernière connexion</th>
+                  <th scope="col">Pseudo</th><th scope="col">E-mail</th><th scope="col">État</th><th scope="col">Créé le</th><th scope="col">Dernière connexion</th><th scope="col">Modération</th>
                 </tr>
               </thead>
               <tbody>
@@ -84,6 +107,10 @@ async function faireEntrer() {
                   <td>{{ ETATS[c.etat] ?? c.etat }}</td>
                   <td>{{ date(c.cree_le) }}</td>
                   <td>{{ date(c.derniere_connexion) }}</td>
+                  <td>
+                    <button v-if="c.etat === 'actif'" class="btn" type="button" :aria-label="`Suspendre ${c.pseudo}`" @click="choisir(c, 'suspendre')">Suspendre</button>
+                    <button v-else-if="c.etat === 'suspendu'" class="btn" type="button" :aria-label="`Rétablir ${c.pseudo}`" @click="choisir(c, 'retablir')">Rétablir</button>
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -99,6 +126,20 @@ async function faireEntrer() {
             <button class="btn btn--primary" type="submit" :aria-disabled="occupe || !choisis.length">
               {{ occupe ? 'Envoi…' : `Faire entrer (${choisis.length})` }}
             </button>
+          </p>
+        </form>
+        <form v-if="cible" class="form" @submit.prevent="modererCompte">
+          <h2>{{ cible.action === 'suspendre' ? 'Suspendre' : 'Rétablir' }} {{ cible.compte.pseudo }}</h2>
+          <div class="champ">
+            <label for="motif-compte">Motif, envoyé au compte</label>
+            <textarea id="motif-compte" v-model="motifCompte" rows="3" maxlength="500" required aria-describedby="motif-compte-aide" />
+            <p id="motif-compte-aide" class="champ__aide">
+              {{ cible.action === 'suspendre' ? 'Ce texte figure dans l\'e-mail de suspension, avec le recours support@ybdn.io. Ses campagnes non publiées expirent.' : 'Ce texte figure dans l\'e-mail de rétablissement. Une campagne expirée le reste.' }}
+            </p>
+          </div>
+          <p class="btns">
+            <button class="btn btn--primary" type="submit" :aria-disabled="occupe">{{ occupe ? 'Envoi…' : cible.action === 'suspendre' ? 'Suspendre le compte' : 'Rétablir le compte' }}</button>
+            <button class="btn" type="button" @click="cible = null">Annuler</button>
           </p>
         </form>
         <p role="status" aria-live="polite">{{ annonce }}</p>

@@ -790,6 +790,9 @@ isOneToOne: false
 "resultats_a_prevenir":
 { Args: Record<PropertyKey, never>; Returns: string[]
                            },
+"retablir_compte":
+{ Args: { "p_compte": string,"p_motif": string }; Returns: string
+                           },
 "retirer_depot":
 { Args: { "p_campagne": string }; Returns: (string)[]
                            },
@@ -804,6 +807,9 @@ isOneToOne: false
                            },
 "supprimer_compte":
 { Args: { "p_compte": string }; Returns: (string)[]
+                           },
+"suspendre_compte":
+{ Args: { "p_compte": string,"p_motif": string }; Returns: string
                            },
 "terminer_deliberation":
 { Args: { "p_campagne": string,"p_compte": string }; Returns: string

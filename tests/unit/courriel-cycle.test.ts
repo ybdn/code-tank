@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { courrielEntree, courrielExpiration, courrielInactivite, courrielRappel } from '../../server/utils/courriel'
+import { courrielEntree, courrielExpiration, courrielInactivite, courrielRappel, courrielRetablissement, courrielSuspension } from '../../server/utils/courriel'
 
 describe('e-mail « campagne expirée »', () => {
   it('objet préfixé ; le Boss et le participant lisent chacun leur texte, sans lien', () => {
@@ -57,5 +57,20 @@ describe('e-mail « Tu es dans Code Tank »', () => {
   })
   it('un motif à retours à la ligne ne touche pas l\'objet', () => {
     expect(courrielEntree('A\r\nBcc: autre@example.org').sujet).toBe('Tu es dans Code Tank')
+  })
+})
+
+describe('e-mails de suspension et de rétablissement', () => {
+  it('suspension : motif dans le corps, recours support@ybdn.io, aucun lien', () => {
+    const { sujet, texte } = courrielSuspension('Code copié')
+    expect(sujet).toBe('Ton compte Code Tank est suspendu')
+    expect(texte).toContain('Motif de ybdn : Code copié')
+    expect(texte).toContain('support@ybdn.io')
+    expect(texte).not.toMatch(/https?:\/\//)
+  })
+  it('rétablissement : motif dans le corps, un motif à retours à la ligne ne touche pas l\'objet', () => {
+    const { sujet, texte } = courrielRetablissement('Erreur\r\nBcc: autre@example.org')
+    expect(sujet).toBe('Ton compte Code Tank est rétabli')
+    expect(texte).toContain('Motif de ybdn : Erreur')
   })
 })
