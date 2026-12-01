@@ -4,7 +4,7 @@
 -- Chaque borne de durée est testée juste avant (conservé) et juste après (purgé).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(17);
+select plan(18);
 
 -- Droits.
 select is_empty($$
@@ -69,6 +69,12 @@ select ('99600000-0000-4000-8000-0000000000f' || n)::uuid, pg_temp.chemin(n), 'P
 from generate_series(1, 5) n;
 insert into public.depot (participation_id, chemin_stockage, chemin_filtre, sha256, nb_fichiers, nb_tokens_estime, presentation, droit_declare_le)
 values ('99600000-0000-4000-8000-0000000000f6', pg_temp.chemin(6), pg_temp.chemin(6, '.filtre.zip'), repeat('a', 64), 1, 100, 'Présentation', now());
+-- Dépôts d'une campagne expirée (p8, zip et archive filtrée) et d'une archivée (p9) : ils gardent leurs chemins, le code doit être rendu.
+insert into public.participation (id, campagne_id, connaissance_envoi_le)
+select ('99600000-0000-4000-8000-0000000000f' || n)::uuid, current_setting(case n when 8 then 't.p4' else 't.p3' end)::uuid, now() from generate_series(8, 9) n;
+insert into public.depot (participation_id, chemin_stockage, chemin_filtre, sha256, nb_fichiers, nb_tokens_estime, presentation, droit_declare_le)
+select ('99600000-0000-4000-8000-0000000000f' || n)::uuid, pg_temp.chemin(n), pg_temp.chemin(n, '.filtre.zip'), repeat('a', 64), 1, 100, 'Présentation', now()
+from generate_series(8, 9) n;
 -- Objets du bucket, tous vieux de 25 h sauf les deux premiers (juste après et juste avant 24 h).
 insert into storage.objects (bucket_id, name, created_at) values
   ('depots', current_setting('t.po') || '/99600000-0000-4000-8000-0000000000f7/99600000-0000-4000-8000-000000000071.zip', now() - interval '24 hours 1 minute'),
@@ -79,7 +85,10 @@ insert into storage.objects (bucket_id, name, created_at) values
   ('depots', pg_temp.chemin(4), now() - interval '25 hours'),
   ('depots', pg_temp.chemin(5), now() - interval '25 hours'),
   ('depots', pg_temp.chemin(6), now() - interval '25 hours'),
-  ('depots', pg_temp.chemin(6, '.filtre.zip'), now() - interval '25 hours');
+  ('depots', pg_temp.chemin(6, '.filtre.zip'), now() - interval '25 hours'),
+  ('depots', pg_temp.chemin(8), now() - interval '25 hours'),
+  ('depots', pg_temp.chemin(8, '.filtre.zip'), now() - interval '25 hours'),
+  ('depots', pg_temp.chemin(9), now() - interval '25 hours');
 create temp table passage (r jsonb);
 grant all on passage to service_role;
 set local role service_role;
@@ -92,14 +101,18 @@ select is((select string_agg(statut, ' ' order by participation_id) from public.
   'r2 (2 tentatives) et r4 (23 h 59) restent en attente');
 select is((select motifs -> 0 ->> 'code' from public.reception where participation_id = '99600000-0000-4000-8000-0000000000f1'), 'CONTROLE_IMPOSSIBLE',
   'le motif du refus est CONTROLE_IMPOSSIBLE');
--- Objets rendus : l'orphelin de 24 h 01, le zip de r1 (refusée à l'instant) et celui de r5 (refusée) ; pas l'orphelin de 23 h 59, ni
+-- Objets rendus : l'orphelin de 24 h 01, le zip de r1 (refusée à l'instant) et celui de r5 (refusée), ceux des dépôts de la campagne
+-- expirée (zip et filtré) et de l'archivée ; pas l'orphelin de 23 h 59, ni
 -- les archives de r2 et r4 (en attente), ni celles du dépôt de la participation 6.
 select is((select array(select jsonb_array_elements_text(r -> 'chemins') order by 1) from passage limit 1),
   array(select x from unnest(array[
-    current_setting('t.po') || '/99600000-0000-4000-8000-0000000000f7/99600000-0000-4000-8000-000000000071.zip', pg_temp.chemin(1), pg_temp.chemin(5)]) x order by 1),
-  'seuls les objets de plus de 24 h cités par aucun dépôt ni réception en attente sont rendus');
+    current_setting('t.po') || '/99600000-0000-4000-8000-0000000000f7/99600000-0000-4000-8000-000000000071.zip', pg_temp.chemin(1), pg_temp.chemin(5),
+    pg_temp.chemin(8), pg_temp.chemin(8, '.filtre.zip'), pg_temp.chemin(9)]) x order by 1),
+  'seuls les objets de plus de 24 h cités par aucun dépôt actif ni réception en attente sont rendus');
+select is((select count(*) from (select r from passage limit 1) p, jsonb_array_elements_text(r -> 'chemins') c where c like '%f8/%' or c like '%f9/%'), 3::bigint,
+  'le code d''une campagne expirée ou archivée, resté dans depot, est rendu');
 select is((select r -> 'refusees' from passage offset 1), '0'::jsonb, 'second passage : plus rien à refuser');
-select is((select jsonb_array_length(r -> 'chemins') from passage offset 1), 3, 'les objets non effacés sont rendus de nouveau');
+select is((select jsonb_array_length(r -> 'chemins') from passage offset 1), 6, 'les objets non effacés sont rendus de nouveau');
 
 select * from finish();
 rollback;

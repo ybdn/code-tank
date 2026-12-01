@@ -2203,8 +2203,8 @@ as $$
 $$;
 
 -- Envois abandonnés (AD-11) : refuse toute réception encore en_attente après 3 tentatives ou 24 h (motif CONTROLE_IMPOSSIBLE, comme
--- prive au 4e essai), puis rend les objets du bucket depots âgés de plus de 24 h que ni un dépôt (zip, archive filtrée) ni une
--- réception en attente (zip, archive filtrée en préparation) ne cite : envois sans dépôt confirmé, restes d'un effacement raté,
+-- prive au 4e essai), puis rend les objets du bucket depots âgés de plus de 24 h que ni un dépôt (zip, archive filtrée) d'une
+-- campagne ni expirée ni archivée (celles-ci gardent leurs chemins dans depot) ni une réception en attente (zip, archive filtrée en préparation) ne cite : envois sans dépôt confirmé, restes d'un effacement raté,
 -- archives de réceptions refusées. Le cron les efface par l'API Storage (storage.objects ne se supprime pas en SQL) ; un objet resté
 -- est rendu au passage suivant. Rend { refusees, chemins } : 100 réceptions et 500 chemins au plus par passage.
 -- shortcut: une 3e tentative encore en cours à l'instant du passage est refusée avec les autres (accepter_depot la verra abandonnée) ;
@@ -2228,7 +2228,9 @@ begin
   return jsonb_build_object('refusees', v_n, 'chemins', to_jsonb(array(
     select o.name from storage.objects o
     where o.bucket_id = 'depots' and o.created_at < now() - interval '24 hours'
-      and not exists (select 1 from public.depot d where o.name in (d.chemin_stockage, d.chemin_filtre))
+      and not exists (select 1 from public.depot d join public.participation pa on pa.id = d.participation_id
+        join public.campagne c on c.id = pa.campagne_id
+        where o.name in (d.chemin_stockage, d.chemin_filtre) and c.statut not in ('expiree', 'archivee'))
       and not exists (select 1 from public.reception r where r.statut = 'en_attente'
         and o.name in (r.chemin_stockage, regexp_replace(r.chemin_stockage, '\.zip$', '.filtre.zip')))
     order by o.created_at limit 500)));
