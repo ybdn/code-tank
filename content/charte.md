@@ -68,7 +68,7 @@ Le Boss ne note pas les candidats lui-même&nbsp;: le jury note, avec des preuve
 
 Sont publics&nbsp;: ton pseudo et tes scores au classement, selon la campagne (publique, ou réservée aux inscrits si elle est sur invitation).
 
-Ne sont pas publics&nbsp;: ton vrai nom, ton e-mail, ton code et ton rapport détaillé.
+Ne sont pas publics&nbsp;: ton e-mail, ton code et ton rapport détaillé.
 
 ## 8. Tes données
 
