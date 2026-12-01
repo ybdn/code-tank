@@ -2212,3 +2212,62 @@ begin
     order by o.created_at limit 500)));
 end
 $$;
+
+-- Modération (epic 7, AD-3) ----------------------------------------------------------------------------------------------------
+-- Réservées à ybdn : est_admin() est revérifiée ici, jamais seulement dans la route. Messages fixes, renvoyés tels quels en 409.
+
+-- Liste des comptes pour /admin (story 7.2) : filtrés par état et par un morceau de pseudo ou d'e-mail (sans joker, sans casse), la
+-- liste d'attente d'abord et dans l'ordre d'arrivée. L'e-mail et la dernière connexion sont dans auth.users.
+-- shortcut: 200 lignes au plus, sans pagination (la recherche et le filtre suffisent pour la liste d'attente), à revoir au-delà de quelques milliers de comptes.
+create function public.lister_comptes(p_etat text default null, p_recherche text default null)
+returns table (id uuid, pseudo text, email text, etat text, cree_le timestamptz, derniere_connexion timestamptz)
+language plpgsql stable security definer set search_path = ''
+as $$
+begin
+  if not public.est_admin() then
+    raise exception 'Réservé à l''administration.';
+  end if;
+  if p_etat is not null and p_etat not in ('en_attente', 'actif', 'suspendu') then
+    raise exception 'État inconnu.';
+  end if;
+  return query
+    select c.id, c.pseudo, u.email::text, c.etat, c.cree_le, u.last_sign_in_at
+    from public.compte c join auth.users u on u.id = c.id
+    where (p_etat is null or c.etat = p_etat)
+      and (coalesce(p_recherche, '') = '' or position(lower(p_recherche) in lower(c.pseudo)) > 0 or position(lower(p_recherche) in lower(u.email)) > 0)
+    order by (c.etat = 'en_attente') desc, c.cree_le, c.id
+    limit 200;
+end
+$$;
+
+-- Fait entrer des comptes en liste d'attente (story 7.2, FR38, FR39) : 50 au plus par appel, ceux qui ne sont plus en_attente sont
+-- ignorés (un second clic ne fait rien). Chacun passe actif (son pseudo se fige : changer_pseudo ne vaut que pour en_attente), une
+-- ligne moderation porte le motif, et entree_prevenue_le est posée ici, avant l'envoi : le site écrit seul à ceux qu'elle rend
+-- (id, adresse), un e-mail perdu plutôt qu'un doublon. Rend aussi leurs adresses à l'admin, qui les lit déjà dans lister_comptes.
+create function public.faire_entrer(p_comptes uuid[], p_motif text)
+returns table (compte uuid, email text)
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_motif text := btrim(coalesce(p_motif, ''));
+begin
+  if not public.est_admin() then
+    raise exception 'Réservé à l''administration.';
+  end if;
+  if coalesce(cardinality(p_comptes), 0) not between 1 and 50 then
+    raise exception 'Choisis de 1 à 50 comptes.';
+  end if;
+  if char_length(v_motif) not between 1 and 500 then
+    raise exception 'Le motif fait 1 à 500 caractères.';
+  end if;
+  -- Verrou dans l'ordre des id : deux admins qui se croisent ne s'interbloquent pas.
+  perform 1 from public.compte c where c.id = any(p_comptes) and c.etat = 'en_attente' order by c.id for update;
+  return query
+    with e as (
+      update public.compte c set etat = 'actif', etat_le = now(), entree_prevenue_le = now()
+      where c.id = any(p_comptes) and c.etat = 'en_attente' returning c.id),
+    m as (
+      insert into public.moderation (action, compte_id, motif) select 'entree', e.id, v_motif from e returning 1)
+    select e.id, u.email::text from e join auth.users u on u.id = e.id;
+end
+$$;

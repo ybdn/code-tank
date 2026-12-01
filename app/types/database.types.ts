@@ -47,14 +47,14 @@ isOneToOne: false
                   ]
                 },"compte": {
                   Row: {
-                    "charte_acceptee_le": string,"cree_le": string,"etat": string,"etat_le": string,"github_id": string,"id": string,"majeur_declare_le": string,"prevenu_inactivite_le": string | null,"pseudo": string,"role": string,"version_charte": string
+                    "charte_acceptee_le": string,"cree_le": string,"entree_prevenue_le": string | null,"etat": string,"etat_le": string,"github_id": string,"id": string,"majeur_declare_le": string,"prevenu_inactivite_le": string | null,"pseudo": string,"role": string,"version_charte": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "charte_acceptee_le": string,"cree_le"?: string,"etat": string,"etat_le"?: string,"github_id": string,"id": string,"majeur_declare_le": string,"prevenu_inactivite_le"?: string | null,"pseudo": string,"role"?: string,"version_charte": string
+                    "charte_acceptee_le": string,"cree_le"?: string,"entree_prevenue_le"?: string | null,"etat": string,"etat_le"?: string,"github_id": string,"id": string,"majeur_declare_le": string,"prevenu_inactivite_le"?: string | null,"pseudo": string,"role"?: string,"version_charte": string
                   }
                   Update: {
-                    "charte_acceptee_le"?: string,"cree_le"?: string,"etat"?: string,"etat_le"?: string,"github_id"?: string,"id"?: string,"majeur_declare_le"?: string,"prevenu_inactivite_le"?: string | null,"pseudo"?: string,"role"?: string,"version_charte"?: string
+                    "charte_acceptee_le"?: string,"cree_le"?: string,"entree_prevenue_le"?: string | null,"etat"?: string,"etat_le"?: string,"github_id"?: string,"id"?: string,"majeur_declare_le"?: string,"prevenu_inactivite_le"?: string | null,"pseudo"?: string,"role"?: string,"version_charte"?: string
                   }
                   Relationships: [
                     
@@ -249,6 +249,62 @@ isOneToOne: false
       referencedColumns: ["campagne_id"]
     },{
       foreignKeyName: "engagement_compte_id_fkey"
+      columns: ["compte_id"]
+isOneToOne: false
+      referencedRelation: "compte"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"moderation": {
+                  Row: {
+                    "action": string,"campagne_id": string | null,"compte_id": string | null,"cree_le": string,"id": string,"motif": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "action": string,"campagne_id"?: string | null,"compte_id"?: string | null,"cree_le"?: string,"id"?: string,"motif": string
+                  }
+                  Update: {
+                    "action"?: string,"campagne_id"?: string | null,"compte_id"?: string | null,"cree_le"?: string,"id"?: string,"motif"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "moderation_campagne_id_fkey"
+      columns: ["campagne_id"]
+isOneToOne: false
+      referencedRelation: "campagne"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "moderation_campagne_id_fkey"
+      columns: ["campagne_id"]
+isOneToOne: false
+      referencedRelation: "campagne_calculee"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "moderation_campagne_id_fkey"
+      columns: ["campagne_id"]
+isOneToOne: false
+      referencedRelation: "campagne_phase"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "moderation_campagne_id_fkey"
+      columns: ["campagne_id"]
+isOneToOne: false
+      referencedRelation: "classement"
+      referencedColumns: ["campagne_id"]
+    },{
+      foreignKeyName: "moderation_campagne_id_fkey"
+      columns: ["campagne_id"]
+isOneToOne: false
+      referencedRelation: "mon_entretien"
+      referencedColumns: ["campagne_id"]
+    },{
+      foreignKeyName: "moderation_campagne_id_fkey"
+      columns: ["campagne_id"]
+isOneToOne: false
+      referencedRelation: "rapport"
+      referencedColumns: ["campagne_id"]
+    },{
+      foreignKeyName: "moderation_compte_id_fkey"
       columns: ["compte_id"]
 isOneToOne: false
       referencedRelation: "compte"
@@ -612,6 +668,11 @@ isOneToOne: false
 "expirer_campagne":
 { Args: { "p_campagne": string }; Returns: (string)[]
                            },
+"faire_entrer":
+{ Args: { "p_comptes": (string)[],"p_motif": string }; Returns: {
+              "compte": string,"email": string
+            }[]
+                           },
 "fins_a_prevenir":
 { Args: Record<PropertyKey, never>; Returns: string[]
                            },
@@ -655,6 +716,11 @@ isOneToOne: false
         isOneToOne: false
         isSetofReturn: true
       } },
+"lister_comptes":
+{ Args: { "p_etat"?: string,"p_recherche"?: string }; Returns: {
+              "cree_le": string,"derniere_connexion": string,"email": string,"etat": string,"id": string,"pseudo": string
+            }[]
+                           },
 "marquer_envoye":
 { Args: { "p_audits": (string)[],"p_batch_id": string }; Returns: number
                            },

@@ -94,3 +94,12 @@ export function courrielInactivite(siteUrl: string) {
     texte: `Tu ne t'es pas connecté à Code Tank depuis plus de 24 mois. Sans connexion de ta part dans les 30 jours, ton compte sera supprimé : tes dépôts non publiés sont effacés et, sur une campagne publiée, ta ligne du classement reste sous « candidat supprimé », avec tes notes. Pour garder ton compte, il suffit de te connecter avec GitHub :\n${siteUrl.replace(/\/+$/, '')}/compte`,
   }
 }
+
+// E-mail « Tu es dans Code Tank » (story 7.2, AD-12, SPECS § 11) : objet et texte, avec le motif de ybdn (texte saisi, dans le corps
+// seulement). Pas de lien propre : le pied de l'e-mail renvoie au site. Aucun paramètre de pistage.
+export function courrielEntree(motif: string) {
+  return {
+    sujet: 'Tu es dans Code Tank',
+    texte: `Ton compte Code Tank est ouvert : tu peux désormais créer des campagnes, t'inscrire à celles des autres et y déposer ton code. Ton pseudo est maintenant figé.\n\nMotif de ybdn : ${motif}`,
+  }
+}

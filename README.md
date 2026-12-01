@@ -33,6 +33,13 @@ pnpm build
 - `GET /api/admin/reglage` : mode d'accès courant (`{ mode }`). `POST /api/admin/reglage` : le règle par la RPC
   `regler_mode_acces`, avec le JWT de l'admin. Corps non JSON : **415** ; mode inconnu : **409**. Page : `/admin`
   (« Mode d'accès »), sans lien dans l'en-tête. Le rôle `admin` se pose à la main en SQL (voir `A-FAIRE.md`).
+- `GET /api/admin/utilisateurs?etat=&q=` : les comptes (pseudo, e-mail, état, création, dernière connexion), 200 au plus, la liste
+  d'attente d'abord, par la RPC `lister_comptes`. `POST /api/admin/entrees` `{ comptes: uuid[], motif }` : fait entrer 1 à 50 comptes
+  `en_attente` par la RPC `faire_entrer` (`actif`, pseudo figé, une ligne `moderation` `entree` par compte), puis envoie à chacun
+  « Tu es dans Code Tank » avec le motif (marque `compte.entree_prevenue_le` posée par la fonction avant l'envoi : un e-mail perdu
+  plutôt qu'un doublon, jamais rejoué) ; rend `{ entres, prevenus }`. Configuration d'e-mail manquante : **500** avant toute entrée.
+  Corps non JSON : **415** ; comptes mal formés : **400** ; règle refusée : **409**. Page : `/admin/utilisateurs` (filtre par état,
+  recherche, sélection par lot, motif), liée depuis « Mode d'accès » (`/admin`).
 - `GET /api/boss` : état du compte connecté (`etat`) et ses campagnes, lus sous son JWT (RLS). `POST /api/boss` : crée une campagne en
   brouillon par la RPC `creer_campagne` (compte actif, une seule campagne active ; un brouillon échu passe d'abord en
   `expiree`), renvoie `{ slug }`.
@@ -273,6 +280,10 @@ Trois migrations datées du même jour (AD-13) :
   gardes `est_admin()` et `compte_actif()` ; `creer_compte` (identité GitHub lue dans `auth.identities`, charte, majorité,
   pseudo ; compte `actif` en mode `ouvert`, `en_attente` en mode `liste_attente`, refus en mode `ferme`) ;
   `regler_mode_acces` (garde `est_admin()`, trois modes) ; `changer_pseudo` (compte de l'appelant, `en_attente` seulement) ;
+  modération (epic 7) : `lister_comptes(etat, recherche)` et `faire_entrer(comptes[], motif)` (garde `est_admin()`, verrou des
+  comptes dans l'ordre des id, écrit `moderation` et `entree_prevenue_le`) ; la table `moderation` (`action` parmi `entree`,
+  `suspension`, `retablissement`, `blocage`, `deblocage` ; `compte_id` ou `campagne_id` ; `motif` 1 à 500 ; `cree_le`) sert aussi
+  aux stories 7.3 et 7.4 ;
   gardes `est_boss(campagne)` et `campagne_vivante(campagne)` (non bloquée, échéance non passée) ; déclencheur
   `garder_transition` (graphe d'AD-2, quel que soit l'écrivain) ; `creer_campagne` (slug tiré du titre),
   `modifier_campagne`, `supprimer_brouillon` et `ouvrir_campagne` (brouillon dont la clôture des dépôts est à venir), qui
@@ -358,7 +369,8 @@ Trois migrations datées du même jour (AD-13) :
   `ligne` entière ≥ 1.
 - `…_droits.sql` : RLS sur toutes les tables ; fonctions du socle réservées au rôle de service ; `compte` lisible par son
   propriétaire seul, `creer_compte` exécutable par `service_role` seul ; gardes, `regler_mode_acces` et `changer_pseudo`
-  par `authenticated` seul (leurs règles vivent dans les fonctions) ; `reglage` lisible par l'admin seul (RLS sur
+  par `authenticated` seul (leurs règles vivent dans les fonctions) ; `lister_comptes` et `faire_entrer` de même ; `moderation`
+  sans politique ni droit client ni droit du rôle de service ; `reglage` lisible par l'admin seul (RLS sur
   `est_admin()`), sans droit du rôle de service ; `critere` en lecture seule pour tous,
   rôle de service compris,
   remplie des huit critères (100 points) ; `campagne` lisible par son Boss seul, le rôle de service n'en lit que six

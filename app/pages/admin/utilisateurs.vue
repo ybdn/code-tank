@@ -1,0 +1,109 @@
+<script setup lang="ts">
+useHead({ title: 'Utilisateurs' })
+
+type Compte = { id: string; pseudo: string; email: string; etat: string; cree_le: string; derniere_connexion: string | null }
+const ETATS: Record<string, string> = { en_attente: 'En attente', actif: 'Actif', suspendu: 'Suspendu' }
+const date = (d: string | null) => d ? new Date(d).toLocaleDateString('fr-FR', { timeZone: 'Europe/Paris', dateStyle: 'medium' }) : 'jamais'
+
+const etat = ref('')
+const q = ref('')
+const query = computed(() => ({ etat: etat.value || undefined, q: q.value.trim() || undefined }))
+// Le serveur (server/middleware/admin.ts) répond 404 à tout autre compte : la navigation côté client affiche aussi le 404.
+const { data, error, refresh } = await useFetch<Compte[]>('/api/admin/utilisateurs', { query })
+if (error.value?.statusCode === 404) throw createError({ statusCode: 404, statusMessage: 'Page introuvable', fatal: true })
+
+// La sélection ne garde que des comptes encore à l'écran et en attente ; faire_entrer en accepte 50 au plus.
+const MAX = 50
+const choisis = ref<string[]>([])
+const entrables = computed(() => (data.value ?? []).filter((c) => c.etat === 'en_attente').map((c) => c.id))
+watch(data, () => { choisis.value = choisis.value.filter((id) => entrables.value.includes(id)) })
+const toutChoisi = computed(() => entrables.value.length > 0 && choisis.value.length === Math.min(entrables.value.length, MAX))
+const basculer = () => { choisis.value = toutChoisi.value ? [] : entrables.value.slice(0, MAX) }
+
+const motif = ref('')
+const occupe = ref(false)
+const annonce = ref('')
+const alerte = ref('')
+
+async function faireEntrer() {
+  // aria-disabled plutôt que disabled : le bouton garde le focus pendant l'envoi.
+  if (occupe.value || !choisis.value.length) return
+  annonce.value = ''
+  alerte.value = ''
+  occupe.value = true
+  try {
+    const r = await $fetch<{ entres: number; prevenus: number }>('/api/admin/entrees', { method: 'POST', body: { comptes: choisis.value, motif: motif.value } })
+    annonce.value = `${r.entres} compte(s) entré(s), ${r.prevenus} e-mail(s) envoyé(s).`
+    motif.value = ''
+    choisis.value = []
+    await refresh()
+  } catch (e) {
+    alerte.value = (e as { data?: { message?: string } }).data?.message ?? 'Une erreur est survenue.'
+  } finally {
+    occupe.value = false
+  }
+}
+</script>
+
+<template>
+  <section class="section admin">
+    <div class="wrap texte">
+      <h1>Utilisateurs</h1>
+      <p><NuxtLink to="/admin">Mode d'accès</NuxtLink></p>
+      <form class="form" role="search" @submit.prevent>
+        <div class="champ">
+          <label for="filtre-etat">État</label>
+          <select id="filtre-etat" v-model="etat">
+            <option value="">Tous</option>
+            <option v-for="(libelle, valeur) in ETATS" :key="valeur" :value="valeur">{{ libelle }}</option>
+          </select>
+        </div>
+        <div class="champ">
+          <label for="filtre-q">Pseudo ou e-mail</label>
+          <input id="filtre-q" v-model="q" type="search" maxlength="100" autocomplete="off">
+        </div>
+      </form>
+      <p v-if="error" role="alert" class="avis avis--erreur">Les comptes ne peuvent pas être lus pour le moment.</p>
+      <template v-else-if="data">
+        <form class="form" @submit.prevent="faireEntrer">
+          <div class="tbl" role="region" tabindex="0" aria-label="Tableau : comptes">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">
+                    <input type="checkbox" :checked="toutChoisi" :disabled="!entrables.length" aria-label="Choisir les comptes en attente affichés (50 au plus)" @change="basculer">
+                  </th>
+                  <th scope="col">Pseudo</th><th scope="col">E-mail</th><th scope="col">État</th><th scope="col">Créé le</th><th scope="col">Dernière connexion</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="c in data" :key="c.id">
+                  <td><input v-if="c.etat === 'en_attente'" v-model="choisis" type="checkbox" :value="c.id" :aria-label="`Choisir ${c.pseudo}`"></td>
+                  <th scope="row">{{ c.pseudo }}</th>
+                  <td>{{ c.email }}</td>
+                  <td>{{ ETATS[c.etat] ?? c.etat }}</td>
+                  <td>{{ date(c.cree_le) }}</td>
+                  <td>{{ date(c.derniere_connexion) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p v-if="!data.length">Aucun compte ne correspond.</p>
+          <p v-else-if="data.length >= 200" class="champ__aide">Les 200 premiers comptes seulement : affine le filtre ou la recherche.</p>
+          <div class="champ">
+            <label for="motif">Motif, envoyé aux comptes</label>
+            <textarea id="motif" v-model="motif" rows="3" maxlength="500" required aria-describedby="motif-aide" />
+            <p id="motif-aide" class="champ__aide">Ce texte figure dans l'e-mail « Tu es dans Code Tank ».</p>
+          </div>
+          <p class="btns">
+            <button class="btn btn--primary" type="submit" :aria-disabled="occupe || !choisis.length">
+              {{ occupe ? 'Envoi…' : `Faire entrer (${choisis.length})` }}
+            </button>
+          </p>
+        </form>
+        <p role="status" aria-live="polite">{{ annonce }}</p>
+        <p v-if="alerte" role="alert" class="avis avis--erreur">{{ alerte }}</p>
+      </template>
+    </div>
+  </section>
+</template>
