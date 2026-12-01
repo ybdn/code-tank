@@ -31,7 +31,7 @@ Tout compte connecté peut signaler une campagne avec le bouton «&nbsp;Signaler
 
 Ybdn peut, après examen d'un signalement ou de sa propre initiative&nbsp;:
 
-- **bloquer une campagne** : elle disparaît de l'accueil et de sa page, et le Boss ne peut plus la faire avancer. Le blocage peut être levé&nbsp;;
+- **bloquer une campagne** : elle disparaît de l'accueil et sa page n'est plus visible que de son Boss et de ses inscrits, avec le motif ; le Boss ne peut plus la faire avancer. Le blocage peut être levé&nbsp;;
 - **suspendre un compte** : le compte ne peut plus créer de campagne, s'inscrire ni déposer. Les campagnes non publiées de ce compte expirent. La suspension peut être levée.
 
 Les motifs possibles sont les contenus interdits du § 3, un manquement aux engagements du Boss, une fausse déclaration, une atteinte à la sécurité du service ou un abus. Aucune sanction n'est prise sur la foi d'un détecteur automatique d'IA.
