@@ -2,7 +2,7 @@
 -- service, membre actif (B), admin suspendu (S), admin (A). C, D et E sont en liste d'attente, F est suspendu.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(43);
+select plan(47);
 
 insert into auth.users (id, email, last_sign_in_at) values
   ('29000000-0000-4000-8000-00000000000a', 'a@example.org', now()),
@@ -61,6 +61,12 @@ set local request.jwt.claims = '{"sub":"29000000-0000-4000-8000-000000000005","r
 select throws_ok($$select * from public.lister_comptes()$$, 'P0001', 'Réservé à l''administration.', 'l''admin suspendu ne liste pas les comptes');
 select throws_ok($$select * from public.faire_entrer(array['29000000-0000-4000-8000-00000000000c']::uuid[], 'Bienvenue')$$, 'P0001', 'Réservé à l''administration.', 'ni ne fait entrer');
 select throws_ok($$select * from public.lister_comptes('actif')$$, 'P0001', 'Réservé à l''administration.', 'l''admin suspendu ne filtre pas non plus');
+set local request.jwt.claims = '{"sub":"29000000-0000-4000-8000-00000000000c","role":"authenticated"}';
+select throws_ok($$select * from public.lister_comptes()$$, 'P0001', 'Réservé à l''administration.', 'un compte en attente ne liste pas les comptes');
+select throws_ok($$select * from public.faire_entrer(array['29000000-0000-4000-8000-00000000000c']::uuid[], 'Bienvenue')$$, 'P0001', 'Réservé à l''administration.', 'un compte en attente ne se fait pas entrer lui-même');
+set local request.jwt.claims = '{"sub":"29000000-0000-4000-8000-00000000000f","role":"authenticated"}';
+select throws_ok($$select * from public.lister_comptes()$$, 'P0001', 'Réservé à l''administration.', 'un membre suspendu ne liste pas les comptes');
+select throws_ok($$select * from public.faire_entrer(array['29000000-0000-4000-8000-00000000000f']::uuid[], 'Bienvenue')$$, 'P0001', 'Réservé à l''administration.', 'un membre suspendu ne se fait pas entrer lui-même');
 reset role;
 select is((select count(*) from public.compte where etat = 'en_attente'), 3::bigint, 'les refus n''ont fait entrer personne');
 select is_empty('select 1 from public.moderation', 'et n''ont écrit aucune ligne de modération');

@@ -5,7 +5,7 @@
 -- campagne ouverte chacun (s4, s5) ; B est inscrit à s4. Le brouillon et la délibération suivent le même chemin dans expirer_campagne (test 23).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(36);
+select plan(37);
 
 insert into auth.users (id, email) values
   ('30000000-0000-4000-8000-00000000000a', 'a@example.org'), ('30000000-0000-4000-8000-000000000005', 's@example.org'),
@@ -99,6 +99,7 @@ select throws_ok($$select public.creer_campagne('T', 'T', 'B', array['Go'], 'pub
   'P0001', 'Seul un compte actif crée une campagne.', 'un compte suspendu ne crée pas');
 select throws_ok($$select public.sinscrire(current_setting('t.s5')::uuid, true)$$, 'P0001', 'Ton compte n''est pas actif.', 'un compte suspendu ne s''inscrit pas');
 select throws_ok($$select public.peut_deposer(current_setting('t.s4')::uuid)$$, 'P0001', 'Ton compte n''est pas actif.', 'un compte suspendu ne dépose pas');
+select throws_ok($$select public.retablir_compte('30000000-0000-4000-8000-00000000000b', 'Motif')$$, 'P0001', 'Réservé à l''administration.', 'un compte suspendu ne se rétablit pas lui-même');
 reset role;
 
 -- Rétablissement ------------------------------------------------------------------------------------------------------------

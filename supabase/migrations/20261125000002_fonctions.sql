@@ -269,7 +269,10 @@ declare
   v_slug text;
   v_contrainte text;
 begin
-  if not public.compte_actif() then
+  -- Verrou partagé sur le compte de l'appelant : une suspension (for update) qui se valide en même temps attend la fin de la
+  -- création et expire aussi la nouvelle campagne, au lieu de la laisser en brouillon sous un Boss suspendu.
+  perform 1 from public.compte where id = auth.uid() and etat = 'actif' for share;
+  if not found then
     raise exception 'Seul un compte actif crée une campagne.';
   end if;
   perform public.verifier_reglages(p_titre, p_theme, p_brief, p_langages, p_visibilite, p_role_boss, p_max_participants,
@@ -2456,7 +2459,7 @@ declare
   v_motif text := btrim(coalesce(p_motif, ''));
   v_c public.campagne%rowtype;
 begin
-  select * into v_c from public.campagne where id = p_campagne;
+  select * into v_c from public.campagne where id = p_campagne for share;
   if not found or v_c.statut in ('brouillon', 'expiree') or v_c.bloquee_le is not null
     or (v_c.visibilite = 'invitation'
       and not exists (select 1 from public.participation where campagne_id = p_campagne and compte_id = auth.uid() and etat = 'inscrit')) then

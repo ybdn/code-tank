@@ -19,7 +19,8 @@ export default defineEventHandler(async (event) => {
   if (!user || getQuery(event).exclus === '1') return page
   return page.catch(async (e) => {
     if (e?.statusCode !== 404) throw e
-    const { data } = await client.rpc('lire_blocage', { p_slug: slug }).maybeSingle()
+    const { data, error } = await client.rpc('lire_blocage', { p_slug: slug }).maybeSingle()
+    if (error) erreurCampagne(error, 'Lecture du blocage d\'une campagne :', 'La campagne ne peut pas être lue pour le moment.')
     if (!data) throw e
     return { bloquee: data }
   })

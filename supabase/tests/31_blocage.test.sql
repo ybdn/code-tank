@@ -7,7 +7,7 @@
 -- (délibération échue), B4 de c4 (expirée), B5 de c5 (publiée) ; c6 sans Boss (compte supprimé).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(51);
+select plan(52);
 
 insert into auth.users (id, email)
 select ('31000000-0000-4000-8000-0000000000' || h)::uuid, h || '@example.org' from unnest(array['aa', 'b1', 'b2', 'b3', 'b4', 'b5', 'c1', 'd1']) h;
@@ -128,6 +128,10 @@ reset role;
 select is((select string_agg(distinct statut, ',') from public.audit where depot_id = '31000000-0000-4000-8000-0000000000d2'), 'echec', 'les audits a_envoyer sont passés en echec');
 select is((select count(*) from vault.secrets where name = 'cle_boss_' || current_setting('t.c2')), 0::bigint, 'la clé est effacée de Vault');
 select is((select statut from public.campagne where slug = 'blo2'), 'deliberation', 'c2 reste en délibération');
+set local role service_role;
+select throws_ok($$select public.lancer_deliberation('31000000-0000-4000-8000-0000000000b2', current_setting('t.c2')::uuid, 'sk-ant-api03-FAUSSECLEBLOCAGE002', 2, 'v1')$$,
+  'P0001', 'Cette campagne est bloquée ou échue : la délibération ne part plus.', 'c2 bloquée : le Boss ne relance pas la délibération');
+reset role;
 set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"31000000-0000-4000-8000-0000000000aa","role":"authenticated"}', true);
 select lives_ok($$select public.debloquer_campagne(current_setting('t.c2')::uuid, 'Vérifiée')$$, 'c2 : déblocage');

@@ -16,7 +16,16 @@ const motif = ref('')
 const occupe = ref(false)
 const annonce = ref('')
 const alerte = ref('')
-const choisir = (campagne: Campagne, action: 'bloquer' | 'debloquer') => { cible.value = { campagne, action }; motif.value = ''; annonce.value = ''; alerte.value = '' }
+// Focus : le formulaire s'ouvre sous un tableau de 200 lignes, puis disparaît avec le bouton focalisé ; le titre de la page reprend le focus.
+const titrePage = ref<HTMLElement | null>(null)
+const titreForm = ref<HTMLElement | null>(null)
+const choisir = async (campagne: Campagne, action: 'bloquer' | 'debloquer') => {
+  if (occupe.value) return
+  cible.value = { campagne, action }; motif.value = ''; annonce.value = ''; alerte.value = ''
+  await nextTick()
+  titreForm.value?.focus()
+}
+const fermer = async () => { cible.value = null; await nextTick(); titrePage.value?.focus() }
 
 async function moderer() {
   // aria-disabled plutôt que disabled : le bouton garde le focus pendant l'envoi.
@@ -28,8 +37,8 @@ async function moderer() {
   try {
     const r = await $fetch<{ prevenu: boolean }>('/api/admin/campagnes', { method: 'POST', body: { campagne: campagne.id, motif: motif.value, action } })
     annonce.value = `${campagne.titre} : campagne ${action === 'bloquer' ? 'bloquée' : 'débloquée'}, ${r.prevenu ? 'e-mail envoyé' : 'e-mail non envoyé'}.`
-    cible.value = null
     await refresh()
+    await fermer()
   } catch (e) {
     alerte.value = (e as { data?: { message?: string } }).data?.message ?? 'Une erreur est survenue.'
   } finally {
@@ -41,7 +50,7 @@ async function moderer() {
 <template>
   <section class="section admin">
     <div class="wrap texte">
-      <h1>Campagnes</h1>
+      <h1 ref="titrePage" tabindex="-1">Campagnes</h1>
       <p><NuxtLink to="/admin">Mode d'accès</NuxtLink> · <NuxtLink to="/admin/utilisateurs">Utilisateurs</NuxtLink> · <NuxtLink to="/admin/signalements">Signalements</NuxtLink></p>
       <form class="form" role="search" @submit.prevent>
         <div class="champ">
@@ -64,8 +73,8 @@ async function moderer() {
                 <td>{{ c.boss_pseudo }}</td>
                 <td>{{ c.bloquee_le ? `Bloquée : ${c.motif_blocage}` : 'Non' }}</td>
                 <td>
-                  <button v-if="c.bloquee_le" class="btn" type="button" :aria-label="`Débloquer ${c.titre}`" @click="choisir(c, 'debloquer')">Débloquer</button>
-                  <button v-else-if="c.statut !== 'expiree'" class="btn" type="button" :aria-label="`Bloquer ${c.titre}`" @click="choisir(c, 'bloquer')">Bloquer</button>
+                  <button v-if="c.bloquee_le" class="btn" type="button" :aria-disabled="occupe" :aria-label="`Débloquer ${c.titre}`" @click="choisir(c, 'debloquer')">Débloquer</button>
+                  <button v-else-if="c.statut !== 'expiree'" class="btn" type="button" :aria-disabled="occupe" :aria-label="`Bloquer ${c.titre}`" @click="choisir(c, 'bloquer')">Bloquer</button>
                 </td>
               </tr>
             </tbody>
@@ -73,7 +82,7 @@ async function moderer() {
         </div>
         <p v-if="!data.length">Aucune campagne.</p>
         <form v-if="cible" class="form" @submit.prevent="moderer">
-          <h2>{{ cible.action === 'bloquer' ? 'Bloquer' : 'Débloquer' }} {{ cible.campagne.titre }}</h2>
+          <h2 ref="titreForm" tabindex="-1">{{ cible.action === 'bloquer' ? 'Bloquer' : 'Débloquer' }} {{ cible.campagne.titre }}</h2>
           <div class="champ">
             <label for="motif">Motif, envoyé au Boss</label>
             <textarea id="motif" v-model="motif" rows="3" maxlength="500" required aria-describedby="motif-aide" />
@@ -83,7 +92,7 @@ async function moderer() {
           </div>
           <p class="btns">
             <button class="btn btn--primary" type="submit" :aria-disabled="occupe">{{ occupe ? 'Envoi…' : cible.action === 'bloquer' ? 'Bloquer la campagne' : 'Débloquer la campagne' }}</button>
-            <button class="btn" type="button" @click="cible = null">Annuler</button>
+            <button class="btn" type="button" @click="fermer">Annuler</button>
           </p>
         </form>
         <p role="status" aria-live="polite">{{ annonce }}</p>

@@ -6,7 +6,7 @@
 -- invitation, c3 brouillon, c4 expirée, c5 bloquée.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(44);
+select plan(51);
 
 insert into auth.users (id, email)
 select ('32000000-0000-4000-8000-0000000000' || h)::uuid, h || '@example.org' from unnest(array['aa', 'a1', 'a2', 'b1', 'c1']) h;
@@ -121,6 +121,27 @@ delete from public.campagne where slug = 'sig2';
 select is((select count(*) from public.signalement), 5::bigint, 'la campagne supprimée emporte son signalement');
 delete from auth.users where id = '32000000-0000-4000-8000-0000000000a2';
 select is((select count(*) from public.signalement), 0::bigint, 'le compte supprimé emporte ses signalements');
+
+-- Boss juge (bj) et Boss joueur (bp) : actifs, ils signalent selon la règle (ici c1 publique, et la campagne de bp) ; ni liste ni traitement.
+insert into auth.users (id, email) values ('32000000-0000-4000-8000-0000000000b3', 'bj@example.org'), ('32000000-0000-4000-8000-0000000000b4', 'bp@example.org');
+insert into public.compte (id, github_id, pseudo, charte_acceptee_le, version_charte, majeur_declare_le, role, etat) values
+  ('32000000-0000-4000-8000-0000000000b3', '32bj', 'sig_bj', now(), '2026-11-25', now(), 'membre', 'actif'),
+  ('32000000-0000-4000-8000-0000000000b4', '32bp', 'sig_bp', now(), '2026-11-25', now(), 'membre', 'actif');
+insert into public.campagne (slug, boss_id, titre, theme, brief, langages, visibilite, role_boss, max_participants, ouverture_inscriptions, cloture_depot, date_resultats)
+values ('sig6', '32000000-0000-4000-8000-0000000000b3', 'Titre 6', 'Thème', 'Brief', array['Go'], 'publique', 'juge', 10, now() - interval '1 day', now() + interval '3 days', now() + interval '5 days'),
+  ('sig7', '32000000-0000-4000-8000-0000000000b4', 'Titre 7', 'Thème', 'Brief', array['Go'], 'publique', 'joueur', 10, now() - interval '1 day', now() + interval '3 days', now() + interval '5 days');
+update public.campagne set statut = 'ouverte' where slug in ('sig6', 'sig7');
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"32000000-0000-4000-8000-0000000000b3","role":"authenticated"}', true);
+select lives_ok($$select public.signaler(current_setting('t.c1')::uuid, 'Vu par un Boss juge')$$, 'un Boss juge signale la campagne d''un autre');
+select throws_ok($$select * from public.lister_signalements()$$, 'P0001', 'Réservé à l''administration.', 'un Boss juge ne liste pas les signalements');
+select throws_ok($$select public.traiter_signalement((select id from public.signalement), 'Décision')$$, 'P0001', 'Réservé à l''administration.', 'un Boss juge ne traite pas');
+select set_config('request.jwt.claims', '{"sub":"32000000-0000-4000-8000-0000000000b4","role":"authenticated"}', true);
+select lives_ok($$select public.signaler((select id from public.campagne where slug = 'sig7'), 'Ma propre campagne')$$, 'un Boss joueur signale aussi, même sa campagne');
+select throws_ok($$select * from public.lister_signalements()$$, 'P0001', 'Réservé à l''administration.', 'un Boss joueur ne liste pas les signalements');
+select throws_ok($$select public.traiter_signalement(gen_random_uuid(), 'Décision')$$, 'P0001', 'Réservé à l''administration.', 'un Boss joueur ne traite pas');
+reset role;
+select is((select count(*) from public.signalement), 2::bigint, 'les deux signalements de Boss sont posés, rien n''est traité');
 
 select * from finish();
 rollback;

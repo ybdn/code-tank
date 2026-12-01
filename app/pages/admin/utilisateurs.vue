@@ -47,7 +47,16 @@ async function faireEntrer() {
 // Suspension ou rétablissement d'un seul compte à la fois, avec son motif (story 7.3) : la ligne choisie ouvre le formulaire dessous.
 const cible = ref<{ compte: Compte; action: 'suspendre' | 'retablir' } | null>(null)
 const motifCompte = ref('')
-const choisir = (compte: Compte, action: 'suspendre' | 'retablir') => { cible.value = { compte, action }; motifCompte.value = ''; annonce.value = ''; alerte.value = '' }
+// Focus : le formulaire s'ouvre sous un tableau de 200 lignes, puis disparaît avec le bouton focalisé ; le titre de la page reprend le focus.
+const titrePage = ref<HTMLElement | null>(null)
+const titreForm = ref<HTMLElement | null>(null)
+const choisir = async (compte: Compte, action: 'suspendre' | 'retablir') => {
+  if (occupe.value) return
+  cible.value = { compte, action }; motifCompte.value = ''; annonce.value = ''; alerte.value = ''
+  await nextTick()
+  titreForm.value?.focus()
+}
+const fermer = async () => { cible.value = null; await nextTick(); titrePage.value?.focus() }
 
 async function modererCompte() {
   if (occupe.value || !cible.value) return
@@ -58,8 +67,8 @@ async function modererCompte() {
   try {
     const r = await $fetch<{ prevenu: boolean }>('/api/admin/comptes', { method: 'POST', body: { compte: compte.id, motif: motifCompte.value, action } })
     annonce.value = `${compte.pseudo} : compte ${action === 'suspendre' ? 'suspendu' : 'rétabli'}, ${r.prevenu ? 'e-mail envoyé' : 'e-mail non envoyé'}.`
-    cible.value = null
     await refresh()
+    await fermer()
   } catch (e) {
     alerte.value = (e as { data?: { message?: string } }).data?.message ?? 'Une erreur est survenue.'
   } finally {
@@ -71,7 +80,7 @@ async function modererCompte() {
 <template>
   <section class="section admin">
     <div class="wrap texte">
-      <h1>Utilisateurs</h1>
+      <h1 ref="titrePage" tabindex="-1">Utilisateurs</h1>
       <p><NuxtLink to="/admin">Mode d'accès</NuxtLink> · <NuxtLink to="/admin/campagnes">Campagnes</NuxtLink> · <NuxtLink to="/admin/signalements">Signalements</NuxtLink></p>
       <form class="form" role="search" @submit.prevent>
         <div class="champ">
@@ -101,15 +110,15 @@ async function modererCompte() {
               </thead>
               <tbody>
                 <tr v-for="c in data" :key="c.id">
-                  <td><input v-if="c.etat === 'en_attente'" v-model="choisis" type="checkbox" :value="c.id" :aria-label="`Choisir ${c.pseudo}`"></td>
+                  <td><input v-if="c.etat === 'en_attente'" v-model="choisis" type="checkbox" :value="c.id" :disabled="choisis.length >= MAX && !choisis.includes(c.id)" :aria-label="`Choisir ${c.pseudo}`"></td>
                   <th scope="row">{{ c.pseudo }}</th>
                   <td>{{ c.email }}</td>
                   <td>{{ ETATS[c.etat] ?? c.etat }}</td>
                   <td>{{ date(c.cree_le) }}</td>
                   <td>{{ date(c.derniere_connexion) }}</td>
                   <td>
-                    <button v-if="c.etat === 'actif'" class="btn" type="button" :aria-label="`Suspendre ${c.pseudo}`" @click="choisir(c, 'suspendre')">Suspendre</button>
-                    <button v-else-if="c.etat === 'suspendu'" class="btn" type="button" :aria-label="`Rétablir ${c.pseudo}`" @click="choisir(c, 'retablir')">Rétablir</button>
+                    <button v-if="c.etat === 'actif'" class="btn" type="button" :aria-disabled="occupe" :aria-label="`Suspendre ${c.pseudo}`" @click="choisir(c, 'suspendre')">Suspendre</button>
+                    <button v-else-if="c.etat === 'suspendu'" class="btn" type="button" :aria-disabled="occupe" :aria-label="`Rétablir ${c.pseudo}`" @click="choisir(c, 'retablir')">Rétablir</button>
                   </td>
                 </tr>
               </tbody>
@@ -129,7 +138,7 @@ async function modererCompte() {
           </p>
         </form>
         <form v-if="cible" class="form" @submit.prevent="modererCompte">
-          <h2>{{ cible.action === 'suspendre' ? 'Suspendre' : 'Rétablir' }} {{ cible.compte.pseudo }}</h2>
+          <h2 ref="titreForm" tabindex="-1">{{ cible.action === 'suspendre' ? 'Suspendre' : 'Rétablir' }} {{ cible.compte.pseudo }}</h2>
           <div class="champ">
             <label for="motif-compte">Motif, envoyé au compte</label>
             <textarea id="motif-compte" v-model="motifCompte" rows="3" maxlength="500" required aria-describedby="motif-compte-aide" />
@@ -139,7 +148,7 @@ async function modererCompte() {
           </div>
           <p class="btns">
             <button class="btn btn--primary" type="submit" :aria-disabled="occupe">{{ occupe ? 'Envoi…' : cible.action === 'suspendre' ? 'Suspendre le compte' : 'Rétablir le compte' }}</button>
-            <button class="btn" type="button" @click="cible = null">Annuler</button>
+            <button class="btn" type="button" @click="fermer">Annuler</button>
           </p>
         </form>
         <p role="status" aria-live="polite">{{ annonce }}</p>
