@@ -2475,11 +2475,11 @@ begin
 end
 $$;
 
--- Signalements pour /admin/signalements : motif, lien, titre de la campagne, état et décision, rien du code, des audits ni des rapports
--- (AD-3), ni l'auteur. Les ouverts d'abord, puis les plus récents.
+-- Signalements pour /admin/signalements : motif, lien, titre, thème et brief de la campagne (ybdn lit ce qui est signalé même sur une
+-- campagne sur invitation, dont le lien répond 404), état et décision, rien du code, des audits ni des rapports (AD-3), ni l'auteur. Les ouverts d'abord, puis les plus récents.
 -- shortcut: 200 lignes au plus, sans pagination, à revoir si les signalements traités s'accumulent au point de cacher d'anciens ouverts.
 create function public.lister_signalements()
-returns table (id uuid, titre text, lien text, motif text, etat text, decision text, cree_le timestamptz, traite_le timestamptz)
+returns table (id uuid, titre text, theme text, brief text, lien text, motif text, etat text, decision text, cree_le timestamptz, traite_le timestamptz)
 language plpgsql stable security definer set search_path = ''
 as $$
 begin
@@ -2487,7 +2487,7 @@ begin
     raise exception 'Réservé à l''administration.';
   end if;
   return query
-    select s.id, c.titre, s.lien, s.motif, s.etat, s.decision, s.cree_le, s.traite_le
+    select s.id, c.titre, c.theme, c.brief, s.lien, s.motif, s.etat, s.decision, s.cree_le, s.traite_le
     from public.signalement s join public.campagne c on c.id = s.campagne_id
     order by (s.etat = 'ouvert') desc, s.cree_le desc, s.id
     limit 200;

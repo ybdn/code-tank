@@ -6,7 +6,7 @@
 -- invitation, c3 brouillon, c4 expirée, c5 bloquée.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(43);
+select plan(44);
 
 insert into auth.users (id, email)
 select ('32000000-0000-4000-8000-0000000000' || h)::uuid, h || '@example.org' from unnest(array['aa', 'a1', 'a2', 'b1', 'c1']) h;
@@ -101,6 +101,7 @@ select is((select email || ':' || titre from public.traiter_signalement(current_
 select throws_ok($$select public.traiter_signalement(current_setting('t.s1')::uuid, 'Encore')$$, 'P0001', 'Ce signalement est déjà traité.', 'un second traitement est refusé');
 select is((select string_agg(etat, ',' order by ordre) from (select etat, row_number() over () ordre from public.lister_signalements()) l), 'ouvert,ouvert,ouvert,ouvert,ouvert,traite',
   'lister_signalements : les ouverts d''abord, le traité en dernier');
+select is((select theme || ':' || brief from public.lister_signalements() where motif = 'Sur invitation' or motif = 'Contenu douteux' limit 1), 'Thème:Brief', 'lister_signalements rend le thème et le brief de la campagne');
 reset role;
 select is((select etat || ':' || decision || ':' || (traite_le is not null) from public.signalement where id = current_setting('t.s1')::uuid), 'traite:Campagne bloquée:true', 'état, décision (rognée) et date posés');
 

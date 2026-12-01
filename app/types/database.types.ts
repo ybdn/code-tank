@@ -799,7 +799,7 @@ isOneToOne: false
                            },
 "lister_signalements":
 { Args: Record<PropertyKey, never>; Returns: {
-              "cree_le": string,"decision": string,"etat": string,"id": string,"lien": string,"motif": string,"titre": string,"traite_le": string
+              "brief": string,"cree_le": string,"decision": string,"etat": string,"id": string,"lien": string,"motif": string,"theme": string,"titre": string,"traite_le": string
             }[]
                            },
 "marquer_envoye":

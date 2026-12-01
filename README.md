@@ -63,7 +63,7 @@ pnpm build
   **404** au message fixe), motif de 1 à 500 caractères (**409**), 5 signalements par 24 h et par compte (`consommer_debit`, **429**) ;
   le lien (`/campagnes/<adresse>`) est posé par la base. La fiche de campagne propose « Signaler cette campagne » au compte connecté,
   l'adresse `support@ybdn.io` au visiteur. `GET /api/admin/signalements` : les signalements (campagne, lien, motif, état, décision, date),
-  200 au plus, les ouverts d'abord (RPC `lister_signalements`) ; ni code, ni audit, ni rapport, ni auteur (AD-3). `POST /api/admin/signalements`
+  200 au plus, les ouverts d'abord (RPC `lister_signalements`) ; avec le thème et le brief de la campagne ; ni code, ni audit, ni rapport, ni auteur (AD-3). `POST /api/admin/signalements`
   `{ signalement: uuid, titre, decision }` : traite un signalement `ouvert` (RPC `traiter_signalement`, `traite`, une seule fois) puis
   envoie à l'auteur l'e-mail « suite d'un signalement » avec la décision ; rend `{ prevenu }` (même envoi direct, sans marque, que pour la
   modération). Mêmes codes que `/api/admin/campagnes`. Page : `/admin/signalements`, liée depuis les autres pages `/admin`.

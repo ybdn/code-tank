@@ -1,7 +1,7 @@
 <script setup lang="ts">
 useHead({ title: 'Signalements' })
 
-type Signalement = { id: string; titre: string; lien: string; motif: string; etat: string; decision: string | null; cree_le: string; traite_le: string | null }
+type Signalement = { id: string; titre: string; theme: string; brief: string; lien: string; motif: string; etat: string; decision: string | null; cree_le: string; traite_le: string | null }
 
 // Le serveur (server/middleware/admin.ts) répond 404 à tout autre compte : la navigation côté client affiche aussi le 404.
 const { data, error, refresh } = await useFetch<Signalement[]>('/api/admin/signalements')
@@ -50,7 +50,7 @@ async function traiter() {
             <tbody>
               <tr v-for="s in data" :key="s.id">
                 <td>{{ dateParis(s.cree_le) }}</td>
-                <td><NuxtLink :to="s.lien">{{ s.titre }}</NuxtLink></td>
+                <td><NuxtLink :to="s.lien">{{ s.titre }}</NuxtLink><br>{{ s.theme }}<br>{{ s.brief }}</td>
                 <td>{{ s.motif }}</td>
                 <td>{{ s.etat === 'ouvert' ? 'Ouvert' : `Traité : ${s.decision}` }}</td>
                 <td><button v-if="s.etat === 'ouvert'" class="btn" type="button" :aria-label="`Traiter le signalement sur ${s.titre}`" @click="choisir(s)">Traiter</button></td>
