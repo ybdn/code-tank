@@ -2372,7 +2372,7 @@ $$;
 -- quand même). Refusée pour une campagne expirée (code effacé, déjà invisible : rien à geler) ; publiée et archivée se bloquent
 -- (le classement public se retire). Une campagne bloquée en délibération : prive n'envoie plus de lot et clôture sans la rendre prête.
 create function public.bloquer_campagne(p_campagne uuid, p_motif text)
-returns text
+returns table (email text, titre text)
 language plpgsql security definer set search_path = ''
 as $$
 declare
@@ -2397,7 +2397,7 @@ begin
   end if;
   update public.campagne set bloquee_le = now(), motif_blocage = v_motif where id = p_campagne;
   insert into public.moderation (action, campagne_id, motif) values ('blocage', p_campagne, v_motif);
-  return (select email::text from auth.users where id = v_c.boss_id);
+  return query select (select u.email::text from auth.users u where u.id = v_c.boss_id), v_c.titre;
 end
 $$;
 
@@ -2405,7 +2405,7 @@ $$;
 -- intacts) ; une ligne moderation porte le motif et la fonction rend l'adresse du Boss. Le Boss relance ou termine alors la
 -- délibération. Une campagne bloquée puis expirée par le cron se débloque aussi (elle reste expirée).
 create function public.debloquer_campagne(p_campagne uuid, p_motif text)
-returns text
+returns table (email text, titre text)
 language plpgsql security definer set search_path = ''
 as $$
 declare
@@ -2427,7 +2427,7 @@ begin
   end if;
   update public.campagne set bloquee_le = null, motif_blocage = null where id = p_campagne;
   insert into public.moderation (action, campagne_id, motif) values ('deblocage', p_campagne, v_motif);
-  return (select email::text from auth.users where id = v_c.boss_id);
+  return query select (select u.email::text from auth.users u where u.id = v_c.boss_id), v_c.titre;
 end
 $$;
 
@@ -2497,7 +2497,7 @@ $$;
 -- Traite un signalement ouvert : la décision (1 à 500 caractères) est écrite, il passe traite, et la fonction rend l'adresse de
 -- l'auteur pour l'e-mail « suite d'un signalement ». Un second traitement est refusé (un acte de ybdn = un e-mail).
 create function public.traiter_signalement(p_signalement uuid, p_decision text)
-returns text
+returns table (email text, titre text)
 language plpgsql security definer set search_path = ''
 as $$
 declare
@@ -2518,6 +2518,6 @@ begin
     raise exception 'Ce signalement est déjà traité.';
   end if;
   update public.signalement set etat = 'traite', decision = v_decision, traite_le = now() where id = p_signalement;
-  return (select email::text from auth.users where id = v_s.auteur_id);
+  return query select (select u.email::text from auth.users u where u.id = v_s.auteur_id), (select c.titre from public.campagne c where c.id = v_s.campagne_id);
 end
 $$;

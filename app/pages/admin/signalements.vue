@@ -23,7 +23,7 @@ async function traiter() {
   occupe.value = true
   const s = cible.value
   try {
-    const r = await $fetch<{ prevenu: boolean }>('/api/admin/signalements', { method: 'POST', body: { signalement: s.id, titre: s.titre, decision: decision.value } })
+    const r = await $fetch<{ prevenu: boolean }>('/api/admin/signalements', { method: 'POST', body: { signalement: s.id, decision: decision.value } })
     annonce.value = `Signalement sur ${s.titre} traité, ${r.prevenu ? 'e-mail envoyé' : 'e-mail non envoyé'}.`
     cible.value = null
     await refresh()

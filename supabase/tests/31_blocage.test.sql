@@ -78,10 +78,10 @@ select throws_ok($$select public.bloquer_campagne(current_setting('t.c1')::uuid,
 select throws_ok($$select public.bloquer_campagne(gen_random_uuid(), 'Motif')$$, 'P0001', 'Campagne introuvable.', 'campagne inconnue : refus');
 select throws_ok($$select public.bloquer_campagne(current_setting('t.c4')::uuid, 'Motif')$$, 'P0001', 'Une campagne expirée ne se bloque pas.', 'campagne expirée : refus');
 select throws_ok($$select public.debloquer_campagne(current_setting('t.c1')::uuid, 'Motif')$$, 'P0001', 'Cette campagne n''est pas bloquée.', 'débloquer une campagne non bloquée : refus');
-select is(public.bloquer_campagne(current_setting('t.c1')::uuid, '  Contenu contraire à la charte  '), 'b1@example.org', 'blocage de c1 : l''adresse du Boss est rendue');
+select is((select r::text from public.bloquer_campagne(current_setting('t.c1')::uuid, '  Contenu contraire à la charte  ') r), '(b1@example.org,"Titre 1")', 'blocage de c1 : l''adresse du Boss et le titre sont rendus');
 select throws_ok($$select public.bloquer_campagne(current_setting('t.c1')::uuid, 'Motif')$$, 'P0001', 'Cette campagne est déjà bloquée.', 'bloquer deux fois : refus');
-select is(public.bloquer_campagne(current_setting('t.c6')::uuid, 'Compte supprimé'), null, 'c6 sans Boss : bloquée, aucune adresse');
-select is(public.bloquer_campagne(current_setting('t.c5')::uuid, 'Résultats contestés'), 'b5@example.org', 'c5 publiée : elle se bloque aussi');
+select is((select r::text from public.bloquer_campagne(current_setting('t.c6')::uuid, 'Compte supprimé') r), '(,"Titre 6")', 'c6 sans Boss : bloquée, aucune adresse');
+select is((select email from public.bloquer_campagne(current_setting('t.c5')::uuid, 'Résultats contestés')), 'b5@example.org', 'c5 publiée : elle se bloque aussi');
 select is((select slug || ':' || (bloquee_le is not null) from public.lister_campagnes('BLO1') l), 'blo1:true', 'lister_campagnes : recherche sans casse, c1 bloquée');
 select is((select string_agg(slug, ',' order by slug) from (select slug from public.lister_campagnes() order by bloquee_le is not null desc limit 3) s), 'blo1,blo5,blo6', 'lister_campagnes : les bloquées d''abord');
 reset role;
@@ -110,7 +110,7 @@ reset role;
 -- Débloquer c1 : les deux colonnes reviennent à nul, rien d'autre ne change.
 set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"31000000-0000-4000-8000-0000000000aa","role":"authenticated"}', true);
-select is(public.debloquer_campagne(current_setting('t.c1')::uuid, 'Erreur d''appréciation'), 'b1@example.org', 'déblocage de c1 : l''adresse du Boss est rendue');
+select is((select r::text from public.debloquer_campagne(current_setting('t.c1')::uuid, 'Erreur d''appréciation') r), '(b1@example.org,"Titre 1")', 'déblocage de c1 : l''adresse du Boss et le titre sont rendus');
 reset role;
 select is((select bloquee_le is null and motif_blocage is null from public.campagne where slug = 'blo1'), true, 'c1 : bloquee_le et motif_blocage à nul');
 select is((select to_jsonb(c) - 'bloquee_le' - 'motif_blocage' from public.campagne c where slug = 'blo1')::text, current_setting('t.avant'), 'le reste de la ligne est inchangé');
@@ -147,7 +147,7 @@ reset role;
 select is((select statut || ':' || (bloquee_le is not null) from public.campagne where slug = 'blo3'), 'expiree:true', 'c3 expirée, blocage conservé');
 set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"31000000-0000-4000-8000-0000000000aa","role":"authenticated"}', true);
-select is(public.debloquer_campagne(current_setting('t.c3')::uuid, 'Nettoyage'), 'b3@example.org', 'c3 expirée : le blocage se lève, elle reste expirée');
+select is((select email from public.debloquer_campagne(current_setting('t.c3')::uuid, 'Nettoyage')), 'b3@example.org', 'c3 expirée : le blocage se lève, elle reste expirée');
 reset role;
 
 select * from finish();

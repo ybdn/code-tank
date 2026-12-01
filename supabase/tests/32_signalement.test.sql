@@ -97,7 +97,7 @@ select set_config('t.s1', (select id::text from public.lister_signalements() whe
 select throws_ok($$select public.traiter_signalement(current_setting('t.s1')::uuid, '  ')$$, 'P0001', 'La décision fait 1 à 500 caractères.', 'décision vide : refus');
 select throws_ok($$select public.traiter_signalement(current_setting('t.s1')::uuid, repeat('x', 501))$$, 'P0001', 'La décision fait 1 à 500 caractères.', 'décision de 501 caractères : refus');
 select throws_ok($$select public.traiter_signalement(gen_random_uuid(), 'Décision')$$, 'P0001', 'Signalement introuvable.', 'signalement inconnu : refus');
-select is(public.traiter_signalement(current_setting('t.s1')::uuid, '  Campagne bloquée  '), 'a1@example.org', 'traitement : l''adresse de l''auteur est rendue');
+select is((select email || ':' || titre from public.traiter_signalement(current_setting('t.s1')::uuid, '  Campagne bloquée  ')), 'a1@example.org:Titre 2', 'traitement : l''adresse de l''auteur et le titre de la campagne sont rendus');
 select throws_ok($$select public.traiter_signalement(current_setting('t.s1')::uuid, 'Encore')$$, 'P0001', 'Ce signalement est déjà traité.', 'un second traitement est refusé');
 select is((select string_agg(etat, ',' order by ordre) from (select etat, row_number() over () ordre from public.lister_signalements()) l), 'ouvert,ouvert,ouvert,ouvert,ouvert,traite',
   'lister_signalements : les ouverts d''abord, le traité en dernier');

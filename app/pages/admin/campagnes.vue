@@ -26,7 +26,7 @@ async function moderer() {
   occupe.value = true
   const { campagne, action } = cible.value
   try {
-    const r = await $fetch<{ prevenu: boolean }>('/api/admin/campagnes', { method: 'POST', body: { campagne: campagne.id, titre: campagne.titre, motif: motif.value, action } })
+    const r = await $fetch<{ prevenu: boolean }>('/api/admin/campagnes', { method: 'POST', body: { campagne: campagne.id, motif: motif.value, action } })
     annonce.value = `${campagne.titre} : campagne ${action === 'bloquer' ? 'bloquée' : 'débloquée'}, ${r.prevenu ? 'e-mail envoyé' : 'e-mail non envoyé'}.`
     cible.value = null
     await refresh()

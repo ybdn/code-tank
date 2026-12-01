@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // Fiche d'une campagne (story 2.2), pour sa page publique et pour sa page d'invitation (story 2.4, avec `jeton`, envoyé à
-// l'inscription). L'API répond 404 pour un brouillon, une campagne bloquée ou expirée, une campagne sur invitation hors de
-// son Boss et de ses inscrits, et un lien inconnu ou régénéré : la page aussi. Le lien d'invitation exige une session (401).
+// l'inscription). L'API répond 404 pour un brouillon, une campagne expirée, une campagne sur invitation hors de son Boss et de ses
+// inscrits, une campagne bloquée hors de son Boss et de ses inscrits (eux lisent le motif), et un lien inconnu ou régénéré : la page
+// aussi. Le lien d'invitation exige une session (401).
 const props = defineProps<{ url: string; jeton?: string }>()
 const url = props.url
 type Page = CampagnePublique & { bloquee?: { titre: string; motif_blocage: string }; criteres: Critere[]; connecte: boolean; compte_actif: boolean; est_boss: boolean; inscrit: boolean; reception: ReceptionLue | null; depot: DepotLu | null }
@@ -32,7 +33,7 @@ const pourquoiPas = computed(() => {
   return ''
 })
 // Désinscription : tant que la délibération n'a pas commencé, compte actif, campagne non échue, sans dépôt ni réception en
-// attente (story 3.3) ; sinon, pourquoi (une campagne bloquée n'est plus dans la vue : la page répond 404).
+// attente (story 3.3) ; sinon, pourquoi (une campagne bloquée n'est plus dans la vue : la fiche montre son motif à la place).
 const pasDeRetrait = computed(() => {
   const c = data.value
   if (!c?.inscrit) return ''

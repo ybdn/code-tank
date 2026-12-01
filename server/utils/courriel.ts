@@ -27,6 +27,14 @@ export function erreurConfigCourriel(config: Config) {
   return null
 }
 
+// Garde des routes admin : configuration d'envoi en défaut, 500 avant toute écriture (`journal` : le préfixe journalisé, `message` : la réponse).
+export function exigerCourriel(config: Config, journal: string, message: string) {
+  const erreur = erreurConfigCourriel(config)
+  if (!erreur) return
+  console.error(journal, erreur)
+  throw createError({ statusCode: 500, message })
+}
+
 // E-mail texte à un destinataire, signé. Lève si la configuration ou l'envoi sont en défaut ; l'appelant ne journalise
 // jamais le message d'erreur SMTP, qui peut citer l'adresse.
 export async function envoyerCourriel(config: Config, to: string, sujet: string, texte: string) {

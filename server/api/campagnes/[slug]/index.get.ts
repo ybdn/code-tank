@@ -14,9 +14,9 @@ export default defineEventHandler(async (event) => {
         return data as CampagnePublique & { id: string } | null
       })
     : lirePublic<(CampagnePublique & { id: string })[]>(event, `campagne_phase?select=${colonnes.replaceAll(' ', '')}&slug=eq.${slug}`).then((l) => l[0] ?? null), getQuery(event).exclus === '1')
-  // Campagne bloquée (story 7.4) : la vue ne la montre plus, mais le Boss et les inscrits lisent le motif (lire_blocage revérifie). Pour tout
-  // autre appelant, rien n'est rendu et le 404 reste.
-  if (!user) return page
+  // Campagne bloquée (story 7.4) : la vue ne la montre plus, mais le Boss et les inscrits lisent le motif (lire_blocage revérifie) sur la
+  // fiche. Pour tout autre appelant, et pour la page de dépôt (`exclus`), rien n'est rendu et le 404 reste.
+  if (!user || getQuery(event).exclus === '1') return page
   return page.catch(async (e) => {
     if (e?.statusCode !== 404) throw e
     const { data } = await client.rpc('lire_blocage', { p_slug: slug }).maybeSingle()

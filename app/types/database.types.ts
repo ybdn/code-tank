@@ -654,7 +654,9 @@ isOneToOne: false
 { Args: { "p_campagne": string }; Returns: boolean
                            },
 "bloquer_campagne":
-{ Args: { "p_campagne": string,"p_motif": string }; Returns: string
+{ Args: { "p_campagne": string,"p_motif": string }; Returns: {
+              "email": string,"titre": string
+            }[]
                            },
 "campagne_vivante":
 { Args: { "p_campagne": string }; Returns: boolean
@@ -684,7 +686,9 @@ isOneToOne: false
 { Args: { "p_charte_acceptee": boolean,"p_compte": string,"p_majeur": boolean,"p_pseudo": string,"p_version_charte": string }; Returns: undefined
                            },
 "debloquer_campagne":
-{ Args: { "p_campagne": string,"p_motif": string }; Returns: string
+{ Args: { "p_campagne": string,"p_motif": string }; Returns: {
+              "email": string,"titre": string
+            }[]
                            },
 "depense_audits":
 { Args: { "p_campagne": string }; Returns: number
@@ -895,7 +899,9 @@ isOneToOne: false
 { Args: { "p_campagne": string,"p_compte": string }; Returns: string
                            },
 "traiter_signalement":
-{ Args: { "p_decision": string,"p_signalement": string }; Returns: string
+{ Args: { "p_decision": string,"p_signalement": string }; Returns: {
+              "email": string,"titre": string
+            }[]
                            },
 "verifier_reglages":
 { Args: { "p_brief": string,"p_cloture": string,"p_langages": (string)[],"p_max_participants": number,"p_ouverture": string,"p_resultats": string,"p_role_boss": string,"p_theme": string,"p_titre": string,"p_visibilite": string }; Returns: undefined

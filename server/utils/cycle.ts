@@ -76,8 +76,9 @@ export async function prevenirInactivite(event: H3Event, compteId: string): Prom
 export async function prevenirEntrees(event: H3Event, adresses: string[], motif: string): Promise<number> {
   const config = useRuntimeConfig(event)
   const { sujet, texte } = courrielEntree(motif)
-  const envois = await Promise.all(adresses.map((a) => envoyer(config, 'entrée', a, sujet, texte)))
-  return envois.filter(Boolean).length
+  let prevenus = 0
+  for (const a of adresses) if (await envoyer(config, 'entrée', a, sujet, texte)) prevenus++
+  return prevenus
 }
 
 // E-mail de suspension ou de rétablissement (story 7.3) au compte que la fonction vient de passer d'état : un seul envoi direct, sans marque
