@@ -1951,7 +1951,7 @@ $$;
 -- Expire une campagne non publiée (story 6.1, FR31) : brouillon, ouverte, deliberation ou prete deviennent expiree ; la clé du Boss
 -- est effacée, les audits en vol abandonnés (comme à la clôture), rien n'est publié. Rend les chemins à effacer du bucket (zips
 -- et archives filtrées des dépôts, zips des réceptions) ; null si la campagne n'existe pas ou n'est plus expirable (publiée,
--- archivée, déjà expirée). Ne regarde pas l'échéance : expirer_echues la choisit, et la suppression du compte d'un Boss (story 6.4)
+-- archivée, déjà expirée). Ne regarde pas l'échéance : passer_echues la choisit, et la suppression du compte d'un Boss (story 6.4)
 -- l'appelle sans attendre. Verrou de la campagne (for update), comme toute écriture sur elle. Les lignes restent : seul le code part.
 -- Si le cron échoue à effacer un chemin rendu, objets_abandonnes (story 6.6) le rend le lendemain.
 create function public.expirer_campagne(p_campagne uuid)
@@ -1976,10 +1976,11 @@ begin
 end
 $$;
 
--- Cron (story 6.1) : expire les campagnes non publiées dont date_resultats est passée, bloquées comprises (l'échéance court aussi
--- pendant un blocage, AD-10). Les lignes sont verrouillées d'un coup (une autre transaction en cours les fait attendre au passage
--- suivant). Une campagne en erreur ne bloque pas les suivantes. Rend { expirees, echecs, chemins } : rien d'autre.
-create function public.expirer_echues()
+-- Cron (stories 6.1 et 6.3) : 'expirer' expire les campagnes non publiées dont date_resultats est passée, 'archiver' archive les
+-- publiées depuis plus de 30 jours ; bloquées comprises (échéance et conservation du code ne dépendent pas de la modération, AD-10).
+-- 50 au plus, verrouillées d'un coup (une autre transaction en cours les fait attendre au passage suivant). Une campagne en erreur ne
+-- bloque pas les suivantes. Rend { n, echecs, chemins } : n campagnes passées, les chemins du bucket que le cron efface.
+create function public.passer_echues(p_type text)
 returns jsonb
 language plpgsql security definer set search_path = ''
 as $$
@@ -1990,12 +1991,18 @@ declare
   v_n integer := 0;
   v_e integer := 0;
 begin
+  if p_type not in ('expirer', 'archiver') then
+    raise exception 'Type de passage inconnu.';
+  end if;
   for v_id in
-    select id from public.campagne where statut in ('brouillon', 'ouverte', 'deliberation', 'prete') and now() > date_resultats
-    order by date_resultats limit 50 for update skip locked
+    select id from public.campagne
+    where case p_type
+      when 'expirer' then statut in ('brouillon', 'ouverte', 'deliberation', 'prete') and now() > date_resultats
+      else statut = 'publiee' and publiee_le < now() - interval '30 days' end
+    order by case p_type when 'expirer' then date_resultats else publiee_le end limit 50 for update skip locked
   loop
     begin
-      v_chemins := public.expirer_campagne(v_id);
+      v_chemins := case p_type when 'expirer' then public.expirer_campagne(v_id) else public.archiver_campagne(v_id) end;
       if v_chemins is not null then
         v_n := v_n + 1;
         v_tous := v_tous || v_chemins;
@@ -2004,7 +2011,7 @@ begin
       v_e := v_e + 1;
     end;
   end loop;
-  return jsonb_build_object('expirees', v_n, 'echecs', v_e, 'chemins', to_jsonb(v_tous));
+  return jsonb_build_object('n', v_n, 'echecs', v_e, 'chemins', to_jsonb(v_tous));
 end
 $$;
 
@@ -2025,37 +2032,6 @@ begin
   return array(
     select c from public.depot d join public.participation p on p.id = d.participation_id
       cross join lateral unnest(public.effacer_archives(d)) c where p.campagne_id = p_campagne);
-end
-$$;
-
--- Cron (story 6.3) : archive les campagnes publiées depuis plus de 30 jours, bloquées comprises (la durée de conservation du code
--- ne dépend pas de la modération). Même forme que expirer_echues ; rend { archivees, echecs, chemins }.
-create function public.archiver_echues()
-returns jsonb
-language plpgsql security definer set search_path = ''
-as $$
-declare
-  v_id uuid;
-  v_chemins text[];
-  v_tous text[] := '{}';
-  v_n integer := 0;
-  v_e integer := 0;
-begin
-  for v_id in
-    select id from public.campagne where statut = 'publiee' and publiee_le < now() - interval '30 days'
-    order by publiee_le limit 50 for update skip locked
-  loop
-    begin
-      v_chemins := public.archiver_campagne(v_id);
-      if v_chemins is not null then
-        v_n := v_n + 1;
-        v_tous := v_tous || v_chemins;
-      end if;
-    exception when others then
-      v_e := v_e + 1;
-    end;
-  end loop;
-  return jsonb_build_object('archivees', v_n, 'echecs', v_e, 'chemins', to_jsonb(v_tous));
 end
 $$;
 

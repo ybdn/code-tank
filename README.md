@@ -173,11 +173,11 @@ pnpm build
   conservation arrivent avec l'epic 6 (expiration, rappel et archivage ci-dessous ; la suppression des comptes inactifs ci-dessous ; les purges ci-dessous) ; elle réveille le jury (`appelerJury`, sans attendre ni échouer avec lui, filet d'AD-7), puis appelle
   `cloturer_cles_expirees` (story 4.6) : toute clé du Boss de plus de 48 h, ou dont la campagne n'est plus en `deliberation`, est
   clôturée de force (sans effet sous 48 h, revérifié sous le verrou), une campagne en erreur ne bloquant pas les suivantes ; enfin, il prévient le Boss de chaque campagne `prete` pas encore prévenue (`fins_a_prevenir`, `prevenirFin`). Réponse `{ cles_cloturees, echecs, fins_prevenues, resultats_prevenus, expirees, archivees, expirations_prevenues, rappels_prevenus, comptes_prevenus, comptes_supprimes, debit_purge, journaux_purges, receptions_refusees }` (story 5.5 : `resultats_a_prevenir`, `prevenirResultats` ; epic 6 : compteurs seuls, jamais une donnée personnelle). Le cron étant quotidien, une clé vit au plus 48 h + 24 h.
-- Cycle de vie (epic 6) : le cron, une fois par jour, appelle `expirer_echues()` (story 6.1 : toute campagne non publiée dont
+- Cycle de vie (epic 6) : le cron, une fois par jour, appelle `passer_echues('expirer')` (story 6.1 : toute campagne non publiée dont
   `date_resultats` est passée, bloquée comprise, passe `expiree`, sa clé du Boss est effacée de Vault, ses audits en vol
-  abandonnés, rien n'est publié) et `archiver_echues()` (story 6.3 : toute campagne `publiee` depuis plus de 30 jours passe
-  `archivee`, ses résultats restent lisibles : classement, entretiens, rapports). Chaque fonction traite **50 campagnes au plus par
-  passage** (le reste attend le suivant) et rend ses compteurs avec les chemins du bucket `depots` (zips, archives filtrées, zips de
+  abandonnés, rien n'est publié) et `passer_echues('archiver')` (story 6.3 : toute campagne `publiee` depuis plus de 30 jours passe
+  `archivee`, ses résultats restent lisibles : classement, entretiens, rapports). Chaque passage traite **50 campagnes au plus**
+  (le reste attend le suivant) et rend son compteur avec les chemins du bucket `depots` (zips, archives filtrées, zips de
   réception) que le cron efface (`effacerObjets`, AD-11) ; les lignes de dépôt restent. Puis il envoie, une seule fois chacun
   (`reserver_envoi` pose la marque avant l'envoi, `server/utils/cycle.ts`) : « campagne expirée » au Boss et aux participants
   inscrits (`expiration_prevenue_le`, 50 campagnes au plus par passage), et le rappel du Boss quand l'échéance tombe dans moins de
@@ -333,10 +333,9 @@ Trois migrations datées du même jour (AD-13) :
   seul (posent `participation.resultat_prevenu_le`, rendent adresses et campagnes à prévenir).
   Cycle de vie (stories 6.1 à 6.3), rôle de service seul, jamais `authenticated` : `expirer_campagne(campagne)` (verrou de la
   campagne ; `brouillon`, `ouverte`, `deliberation` ou `prete` passent `expiree`, la clé est effacée, les audits en vol abandonnés ;
-  rend les chemins à effacer, null si la campagne n'est plus expirable), `expirer_echues()` (cron, 50 au plus, rend
-  `{ expirees, echecs, chemins }`), `archiver_campagne(campagne)` et `archiver_echues()` (`publiee` passe `archivee`, rend les
-  chemins des dépôts ; les vues `classement`, `mon_entretien` et `rapport` lisent aussi `archivee`), `rappels_a_prevenir()` et
-  `expirations_a_prevenir()` (ids, 50 au plus). `campagne` porte `rappel_prevenu_le` et `expiration_prevenue_le`.
+  rend les chemins à effacer, null si la campagne n'est plus expirable), `archiver_campagne(campagne)` (`publiee` passe `archivee`, rend les
+  chemins des dépôts), `passer_echues('expirer' | 'archiver')` (cron, 50 au plus, rend `{ n, echecs, chemins }`), `rappels_a_prevenir()` et
+  `expirations_a_prevenir()` (ids, 50 au plus). Les vues `classement`, `mon_entretien` et `rapport` lisent aussi `archivee`. `campagne` porte `rappel_prevenu_le` et `expiration_prevenue_le`.
   Le déclencheur `campagne_cle_sortie` efface la clé et `cle_fin` à toute sortie de `deliberation` (`prete`, `expiree`), et
   `campagne_cle_suppression` à la suppression de la campagne (Vault n'a pas de clé étrangère).
   Audits écrits par prive (story 4.4, AD-5, AD-6), toutes `for update` sur la campagne et refusées hors `deliberation` :

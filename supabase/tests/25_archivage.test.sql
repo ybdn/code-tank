@@ -1,4 +1,4 @@
--- Archivage 30 jours après la publication (story 6.3, FR32, AD-11) : archiver_echues et archiver_campagne, chemins rendus, résultats
+-- Archivage 30 jours après la publication (story 6.3, FR32, AD-11) : passer_echues('archiver') et archiver_campagne, chemins rendus, résultats
 -- toujours lisibles (classement public, mon_entretien et rapport du candidat), campagne bloquée archivée aussi, rien avant 30 jours.
 -- Boss b1 à b4 : a1 publiée depuis 31 jours, a2 depuis 29 jours, a3 prete, a4 publiée depuis 40 jours et bloquée. Candidats c1 (a1), c4 (a4).
 begin;
@@ -35,12 +35,12 @@ from unnest(array['1', '2', '4']) n;
 
 -- Droits.
 select is_empty($$
-  select f, r from unnest(array['public.archiver_campagne(uuid)', 'public.archiver_echues()']) f, unnest(array['anon', 'authenticated']) r
+  select f, r from unnest(array['public.archiver_campagne(uuid)', 'public.passer_echues(text)']) f, unnest(array['anon', 'authenticated']) r
   where has_function_privilege(r, f, 'execute')
-$$, 'anon et authenticated n''exécutent ni archiver_campagne ni archiver_echues');
-select ok(has_function_privilege('service_role', 'public.archiver_campagne(uuid)', 'execute') and has_function_privilege('service_role', 'public.archiver_echues()', 'execute'),
+$$, 'anon et authenticated n''exécutent ni archiver_campagne ni passer_echues');
+select ok(has_function_privilege('service_role', 'public.archiver_campagne(uuid)', 'execute') and has_function_privilege('service_role', 'public.passer_echues(text)', 'execute'),
   'le rôle de service les exécute');
-select is_empty($$select 1 from information_schema.routine_privileges where grantee = 'PUBLIC' and routine_name in ('archiver_campagne', 'archiver_echues')$$,
+select is_empty($$select 1 from information_schema.routine_privileges where grantee = 'PUBLIC' and routine_name in ('archiver_campagne', 'passer_echues')$$,
   'PUBLIC n''en exécute aucune');
 
 -- Avant : le classement de a1 est public, le candidat lit son entretien et son rapport.
@@ -54,10 +54,10 @@ select set_config('request.jwt.claims', '{"sub":"99500000-0000-4000-8000-0000000
 select is((select count(*) from public.mon_entretien where slug = 'arch1') + (select count(*) from public.rapport where slug = 'arch1'), 2::bigint, 'publiée : entretien et rapport lisibles');
 reset role;
 
--- Cron : archiver_echues.
+-- Cron : passer_echues('archiver').
 set local role service_role;
-select is(public.archiver_echues() - 'chemins', '{"archivees": 2, "echecs": 0}'::jsonb, 'deux campagnes publiées depuis plus de 30 jours (dont la bloquée) sont archivées');
-select is(public.archiver_echues(), '{"archivees": 0, "echecs": 0, "chemins": []}'::jsonb, 'second passage : rien');
+select is(public.passer_echues('archiver') - 'chemins', '{"n": 2, "echecs": 0}'::jsonb, 'deux campagnes publiées depuis plus de 30 jours (dont la bloquée) sont archivées');
+select is(public.passer_echues('archiver'), '{"n": 0, "echecs": 0, "chemins": []}'::jsonb, 'second passage : rien');
 reset role;
 select is((select string_agg(slug || '=' || statut, ' ' order by slug) from public.campagne where slug like 'arch%'),
   'arch1=archivee arch2=publiee arch3=prete arch4=archivee', 'a1 et a4 archivées ; a2 (29 jours) et a3 (prete) intactes');

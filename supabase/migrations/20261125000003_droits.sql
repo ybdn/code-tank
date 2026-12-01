@@ -243,9 +243,9 @@ grant execute on function public.reserver_resultats(uuid), public.resultats_a_pr
 -- (PostgREST les exposerait : n'importe quel compte ferait expirer ou archiver une campagne, ou poserait la marque d'un e-mail).
 -- reserver_envoi est dans la section précédente, avec son paramètre de type.
 revoke all on function public.rappels_a_prevenir(), public.expirations_a_prevenir(), public.expirer_campagne(uuid),
-  public.expirer_echues(), public.archiver_campagne(uuid), public.archiver_echues() from public, anon, authenticated;
+  public.passer_echues(text), public.archiver_campagne(uuid) from public, anon, authenticated;
 grant execute on function public.rappels_a_prevenir(), public.expirations_a_prevenir(), public.expirer_campagne(uuid),
-  public.expirer_echues(), public.archiver_campagne(uuid), public.archiver_echues() to service_role;
+  public.passer_echues(text), public.archiver_campagne(uuid) to service_role;
 
 -- Purges (story 6.6) : rôle de service seul (PostgREST les exposerait : n'importe quel compte ferait refuser des réceptions ou purger des journaux).
 revoke all on function public.purger_debit(), public.purger_journaux(), public.objets_abandonnes() from public, anon, authenticated;

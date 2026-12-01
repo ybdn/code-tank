@@ -12,13 +12,13 @@ export default defineEventHandler(async (event) => {
   event.waitUntil(appelerJury(event, 'cron'))
   const service = serverSupabaseServiceRole(event)
   // Campagnes échues (story 6.1) et publiées depuis plus de 30 jours (story 6.3) : la base change d'état, le cron efface les chemins rendus.
-  const passer = async (nom: string, rpc: 'expirer_echues' | 'archiver_echues'): Promise<number> => {
+  const passer = async (nom: string, type: 'expirer' | 'archiver'): Promise<number> => {
     try {
-      const { data, error } = await service.rpc(rpc)
+      const { data, error } = await service.rpc('passer_echues', { p_type: type })
       if (error) throw error
-      const { chemins, ...compteurs } = data as { chemins: string[]; expirees?: number; archivees?: number }
+      const { n, chemins } = data as { n: number; chemins: string[] }
       await effacerObjets(event, chemins)
-      return compteurs.expirees ?? compteurs.archivees ?? 0
+      return n
     } catch (e) {
       console.error(`${nom} : échec,`, (e as { code?: string }).code ?? 'sans code')
       return 0
@@ -30,8 +30,8 @@ export default defineEventHandler(async (event) => {
     if (error) console.error(`${nom} : liste en échec,`, error.code)
     return Promise.all(((data ?? []) as string[]).map(envoyer))
   }
-  const expirees = await passer('Expiration des campagnes', 'expirer_echues')
-  const archivees = await passer('Archivage des campagnes', 'archiver_echues')
+  const expirees = await passer('Expiration des campagnes', 'expirer')
+  const archivees = await passer('Archivage des campagnes', 'archiver')
   // Comptes inactifs (story 6.5) : marque remise à nul pour qui s'est reconnecté, e-mail aux nouveaux inactifs, suppression de ceux prévenus
   // depuis plus de 30 jours. Avant les e-mails d'expiration : la suppression d'un Boss expire sa campagne, dont ce passage prévient les participants.
   const reconnectes = await service.rpc('reinitialiser_inactivite')

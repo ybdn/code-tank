@@ -538,9 +538,6 @@ isOneToOne: false
 "archiver_campagne":
 { Args: { "p_campagne": string }; Returns: (string)[]
                            },
-"archiver_echues":
-{ Args: Record<PropertyKey, never>; Returns: Json
-                           },
 "audits_termines":
 { Args: { "p_campagne": string }; Returns: boolean
                            },
@@ -615,9 +612,6 @@ isOneToOne: false
 "expirer_campagne":
 { Args: { "p_campagne": string }; Returns: (string)[]
                            },
-"expirer_echues":
-{ Args: Record<PropertyKey, never>; Returns: Json
-                           },
 "fins_a_prevenir":
 { Args: Record<PropertyKey, never>; Returns: string[]
                            },
@@ -675,6 +669,9 @@ isOneToOne: false
                            },
 "ouvrir_campagne":
 { Args: { "p_campagne": string }; Returns: undefined
+                           },
+"passer_echues":
+{ Args: { "p_type": string }; Returns: Json
                            },
 "peut_deposer":
 { Args: { "p_campagne": string }; Returns: string

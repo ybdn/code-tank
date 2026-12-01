@@ -1,4 +1,4 @@
--- Expiration (story 6.1, FR31, AD-4 (4), AD-11, AD-12) : droits, expirer_echues depuis brouillon, ouverte, deliberation (clé présente)
+-- Expiration (story 6.1, FR31, AD-4 (4), AD-11, AD-12) : droits, passer_echues('expirer') depuis brouillon, ouverte, deliberation (clé présente)
 -- et prete, rien de publié, campagne à venir et campagne publiée intactes, chemins rendus par expirer_campagne, RPC refusées au Boss
 -- et au candidat, nouvelle campagne possible, e-mail réservé une fois (reserver_envoi 'expiration', expirations_a_prevenir).
 -- Boss b1 à b4 : campagnes e1 brouillon, e2 ouverte, e3 deliberation (clé), e4 prete, toutes échues ; b5 : e5 à venir ; b6 : e6 publiée
@@ -50,15 +50,15 @@ insert into public.audit (depot_id, jure, statut) values
 
 -- Droits.
 select is_empty($$
-  select f, r from unnest(array['public.expirer_campagne(uuid)', 'public.expirer_echues()', 'public.rappels_a_prevenir()',
+  select f, r from unnest(array['public.expirer_campagne(uuid)', 'public.passer_echues(text)', 'public.rappels_a_prevenir()',
     'public.expirations_a_prevenir()', 'public.reserver_envoi(uuid, text)']) f, unnest(array['anon', 'authenticated']) r
   where has_function_privilege(r, f, 'execute')
 $$, 'anon et authenticated n''exécutent aucune fonction du cycle de vie');
 select ok(has_function_privilege('service_role', 'public.expirer_campagne(uuid)', 'execute')
-  and has_function_privilege('service_role', 'public.expirer_echues()', 'execute')
+  and has_function_privilege('service_role', 'public.passer_echues(text)', 'execute')
   and has_function_privilege('service_role', 'public.expirations_a_prevenir()', 'execute'), 'le rôle de service les exécute');
 select is_empty($$select 1 from information_schema.routine_privileges where grantee = 'PUBLIC'
-  and routine_name in ('expirer_campagne', 'expirer_echues', 'rappels_a_prevenir', 'expirations_a_prevenir', 'reserver_envoi')$$, 'PUBLIC n''en exécute aucune');
+  and routine_name in ('expirer_campagne', 'passer_echues', 'rappels_a_prevenir', 'expirations_a_prevenir', 'reserver_envoi')$$, 'PUBLIC n''en exécute aucune');
 
 -- b7 crée une campagne : son brouillon échu expire, sans e-mail à envoyer (son Boss le sait, il n'a ni participant ni fichier).
 set local role authenticated;
@@ -69,10 +69,10 @@ reset role;
 select is((select statut || ':' || (expiration_prevenue_le is not null) from public.campagne where slug = 'expi7'), 'expiree:true',
   'brouillon échu expiré par creer_campagne : e-mail déjà réputé fait');
 
--- Cron : expirer_echues. e5 (à venir), e6 (publiée, échue) et e8 (à venir) ne bougent pas.
+-- Cron : passer_echues('expirer'). e5 (à venir), e6 (publiée, échue) et e8 (à venir) ne bougent pas.
 set local role service_role;
-select is(public.expirer_echues() - 'chemins', '{"expirees": 4, "echecs": 0}'::jsonb, 'quatre campagnes échues expirent : brouillon, ouverte, deliberation, prete');
-select is(public.expirer_echues(), '{"expirees": 0, "echecs": 0, "chemins": []}'::jsonb, 'second passage : rien');
+select is(public.passer_echues('expirer') - 'chemins', '{"n": 4, "echecs": 0}'::jsonb, 'quatre campagnes échues expirent : brouillon, ouverte, deliberation, prete');
+select is(public.passer_echues('expirer'), '{"n": 0, "echecs": 0, "chemins": []}'::jsonb, 'second passage : rien');
 reset role;
 select is((select string_agg(slug || '=' || statut, ' ' order by slug) from public.campagne where slug in ('expi1', 'expi2', 'expi3', 'expi4', 'expi5', 'expi6', 'expi8')),
   'expi1=expiree expi2=expiree expi3=expiree expi4=expiree expi5=ouverte expi6=publiee expi8=ouverte', 'e1 à e4 expirées ; campagnes à venir et publiée intactes');
